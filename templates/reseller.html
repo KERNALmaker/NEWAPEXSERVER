@@ -1,0 +1,320 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#06070b">
+<meta name="color-scheme" content="dark">
+<title>APEX PANEL · Reseller</title>
+<link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="{{ url_for('static', filename='theme.css') }}">
+</head>
+<body class="theme-reseller">
+<a class="sr-only" href="#main">Skip to content</a>
+
+<!-- ============================== LOGIN ============================== -->
+<div id="loginView" class="auth hidden">
+  <div class="auth-card">
+    <div class="auth-brand">
+      <span class="mark">N</span>
+      <div><strong>APEX PANEL</strong><small>Reseller portal</small></div>
+    </div>
+    <h1>Partner sign in</h1>
+    <p class="sub">Use the username and password your administrator gave you to create license keys from your credit balance.</p>
+    <form id="loginForm" autocomplete="off">
+      <label class="field">
+        <span class="field-label">Username</span>
+        <input id="user" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="your username">
+      </label>
+      <label class="field">
+        <span class="field-label">Password</span>
+        <input id="pass" type="password" autocomplete="current-password" placeholder="Your password">
+      </label>
+      <button id="loginBtn" class="btn primary wide" type="submit">Log in</button>
+      <p class="form-msg err" id="loginErr" role="alert"></p>
+    </form>
+    <div class="auth-foot">
+      <a href="/">Admin panel</a>
+      <span class="secure">
+        <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5.5c0 4.4-3 8-7 9.5-4-1.5-7-5.1-7-9.5V6z"/><path d="M9.2 12l2 2 3.6-4"/></svg>
+        Encrypted at rest
+      </span>
+    </div>
+  </div>
+  <p class="auth-note">Need an account or a new password? Contact your APEX PANEL administrator.</p>
+</div>
+
+<!-- =============================== APP =============================== -->
+<div id="appView" class="layout hidden">
+  <div class="scrim" id="scrim"></div>
+
+  <aside class="sidebar" id="sidebar">
+    <div class="side-head">
+      <span class="mark">N</span>
+      <div class="side-brand"><strong>APEX PANEL</strong><small>Reseller</small></div>
+      <button class="icon-btn side-close" id="sideClose" aria-label="Close menu">
+        <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+
+    <nav class="side-nav" aria-label="Main">
+      <div class="nav-group">
+        <div class="nav-label">Workspace</div>
+        <button class="nav-item on" data-tab="create" data-title="Create key" data-group="Workspace">
+          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          <span>Create key</span>
+        </button>
+        <button class="nav-item" data-tab="keys" data-title="My keys" data-group="Workspace">
+          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3"/></svg>
+          <span>My keys</span>
+        </button>
+        <button class="nav-item" data-tab="history" data-title="Credit history" data-group="Workspace">
+          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 1.9"/></svg>
+          <span>Credits</span>
+        </button>
+        <button class="nav-item" data-tab="account" data-title="Account" data-group="Workspace">
+          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.5-7 8-7s8 3 8 7"/></svg>
+          <span>Account</span>
+        </button>
+      </div>
+    </nav>
+
+    <div class="side-foot">
+      <div class="live-card">
+        <span class="live-dot"></span>
+        <div><strong>Credit balance</strong><small><b id="balFoot">0</b> credits available</small></div>
+      </div>
+      <button class="side-user logout" type="button">
+        <span class="avatar">RS</span>
+        <span class="su-meta"><strong>Reseller</strong><small>Partner account</small></span>
+        <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4h3a2 2 0 012 2v12a2 2 0 01-2 2h-3"/><path d="M10 17l5-5-5-5M15 12H3"/></svg>
+      </button>
+    </div>
+  </aside>
+
+  <div class="main-wrap">
+    <header class="topbar">
+      <button class="icon-btn menu-btn" id="menuBtn" aria-label="Open menu">
+        <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      </button>
+      <div class="crumb">
+        <span class="eyebrow" id="crumbSection">Workspace</span>
+        <h1 id="pageTitle">Create key</h1>
+      </div>
+      <div class="top-actions">
+        <span class="status-pill" id="balancePill"><i></i><span><b id="balTop">0</b> credits</span></span>
+        <button class="icon-btn hide-xs logout" title="Log out" aria-label="Log out">
+          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4h3a2 2 0 012 2v12a2 2 0 01-2 2h-3"/><path d="M10 17l5-5-5-5M15 12H3"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <main class="main-pad" id="main">
+
+      <!-- ============================= CREATE ============================ -->
+      <section id="tab-create" class="page">
+        <div class="balance-card">
+          <div>
+            <span class="bc-label">Credit balance</span>
+            <div class="bc-value"><span id="bal">0</span><small>credits</small></div>
+            <p class="bc-sub">Each key you create is charged from this balance.</p>
+          </div>
+          <div class="bc-user">
+            <strong id="who">Reseller</strong>
+            <small>Signed in</small>
+          </div>
+        </div>
+
+        <div class="split">
+          <form class="card" id="genForm">
+            <div class="card-head">
+              <div><h3>Create a key</h3><p>Choose a plan, then send the key to your customer.</p></div>
+              <span class="chip accent tag">Instant</span>
+            </div>
+
+            <fieldset>
+              <legend>Key type</legend>
+              <div class="choices">
+                <label><input type="radio" name="tier" value="free" checked><span class="choice"><b>Free</b><small>Standard access</small></span></label>
+                <label><input type="radio" name="tier" value="paid"><span class="choice"><b>Paid</b><small>Includes paid switches</small></span></label>
+              </div>
+            </fieldset>
+
+            <fieldset style="margin-top:18px">
+              <legend>Validity</legend>
+              <div class="choices" id="plans"></div>
+            </fieldset>
+
+            <div class="form-grid" style="margin-top:18px">
+              <div class="span-2" id="devBox">
+                <label class="field-label" for="dev">Customer's device ID</label>
+                <input id="dev" maxlength="64" autocapitalize="none" spellcheck="false" placeholder="a1b2c3d4e5f60718">
+                <span class="hint">The key will lock to the first device that verifies it. Leave the admin's choice to allow any device.</span>
+              </div>
+              <label class="switch span-2 hidden" id="unlBox">
+                <input type="checkbox" id="unl">
+                <span class="track"></span>
+                <span class="sw-text"><b>Works on any device</b><small>Your account is allowed to create unbound keys.</small></span>
+              </label>
+              <div class="field hidden" id="countBox">
+                <label class="field-label" for="count">How many <span class="opt">1–50</span></label>
+                <input id="count" type="number" min="1" max="50" value="1">
+              </div>
+              <div class="field">
+                <label class="field-label" for="prefix">Prefix</label>
+                <input id="prefix" maxlength="12" value="NDX" spellcheck="false">
+              </div>
+              <div class="field span-2">
+                <label class="field-label" for="note">Customer name or note <span class="opt">optional</span></label>
+                <input id="note" maxlength="120" placeholder="Order or customer reference">
+              </div>
+            </div>
+
+            <div class="cost-strip" style="margin-top:18px">
+              <span class="cs-label">Total cost</span>
+              <span class="cs-value" id="cost"><span>0</span><small>credits</small></span>
+            </div>
+
+            <div class="btn-row" style="margin-top:14px">
+              <button id="genBtn" class="btn primary block" type="submit">Choose a plan</button>
+            </div>
+            <p class="form-msg" id="genMsg" role="alert"></p>
+
+            <div id="out" class="hidden" style="margin-top:16px">
+              <div class="api-key-out">
+                <div class="ako-label">Your new keys — copy now</div>
+                <textarea id="outText" readonly spellcheck="false"></textarea>
+                <div class="btn-row" style="margin-top:8px">
+                  <button type="button" class="btn sm ghost" id="copyAll">
+                    <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
+                    Copy all
+                  </button>
+                </div>
+              </div>
+            </div>
+          </form>
+
+          <div class="stack">
+            <div class="card">
+              <div class="card-head"><div><h3>How it works</h3><p>Three steps from balance to a working license.</p></div></div>
+              <div class="health-list">
+                <div class="health-row">
+                  <span class="h-ico"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 1.9"/></svg></span>
+                  <div><b>Pick a plan</b><small>Prices are set by your administrator in credits.</small></div>
+                  <span class="chip">1</span>
+                </div>
+                <div class="health-row">
+                  <span class="h-ico"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 018 0v3"/></svg></span>
+                  <div><b>Bind the device</b><small>Optional — only when your key is device-locked.</small></div>
+                  <span class="chip">2</span>
+                </div>
+                <div class="health-row">
+                  <span class="h-ico"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5.5c0 4.4-3 8-7 9.5-4-1.5-7-5.1-7-9.5V6z"/><path d="M9.2 12l2 2 3.6-4"/></svg></span>
+                  <div><b>Deliver the key</b><small>Copy it to your customer — it works immediately.</small></div>
+                  <span class="chip">3</span>
+                </div>
+              </div>
+            </div>
+            <div class="card">
+              <div class="card-head"><div><h3>Need more credits?</h3><p>Your administrator tops up balances instantly from the admin panel.</p></div></div>
+              <div class="callout">
+                <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>
+                <span>Every purchase is recorded in your <b>Credit history</b> tab with a running balance.</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================== KEYS ============================= -->
+      <section id="tab-keys" class="page hidden">
+        <div class="page-head">
+          <div><h2>My keys</h2><p>Search, copy and manage the licenses created by your account.</p></div>
+          <div class="page-actions">
+            <button class="btn primary" data-goto="create">
+              <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+              Create key
+            </button>
+          </div>
+        </div>
+        <div class="summary" id="kSummary"></div>
+        <div class="toolbar">
+          <h3 style="font-size:15px">All keys <span class="chip" id="kShown">0 shown</span></h3>
+          <div class="searchbox">
+            <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/></svg>
+            <input id="kSearch" type="search" placeholder="Search key or note" aria-label="Search keys">
+          </div>
+        </div>
+        <div id="kList"></div>
+      </section>
+
+      <!-- ============================ HISTORY ============================ -->
+      <section id="tab-history" class="page hidden">
+        <div class="page-head"><div><h2>Credit history</h2><p>Every top-up and purchase made on your account, newest first.</p></div></div>
+        <div class="card">
+          <div class="card-head">
+            <div><h3>Ledger</h3><p>Running balance after each movement.</p></div>
+            <span class="chip accent tag"><span id="balHistory">0</span> credits</span>
+          </div>
+          <div id="ledger"></div>
+        </div>
+      </section>
+
+      <!-- ============================ ACCOUNT ============================ -->
+      <section id="tab-account" class="page hidden">
+        <div class="page-head"><div><h2>Account</h2><p>Your login details and password.</p></div></div>
+        <div class="split">
+          <form class="card" id="pwForm">
+            <div class="card-head"><div><h3>Change password</h3><p>Use at least 8 characters. You stay signed in after the change.</p></div></div>
+            <div class="form-grid">
+              <div class="field span-2">
+                <label class="field-label" for="pwCur">Current password</label>
+                <input id="pwCur" type="password" autocomplete="current-password" placeholder="Current password">
+              </div>
+              <div class="field span-2">
+                <label class="field-label" for="pwNew">New password <span class="opt">8+ characters</span></label>
+                <input id="pwNew" type="password" autocomplete="new-password" placeholder="New password">
+              </div>
+            </div>
+            <div class="btn-row" style="margin-top:16px">
+              <button class="btn primary" type="submit">Change password</button>
+            </div>
+            <p class="form-msg" id="pwMsg"></p>
+          </form>
+          <div class="card">
+            <div class="card-head"><div><h3>Session</h3><p>Signed in on this device.</p></div></div>
+            <div class="health-list">
+              <div class="health-row">
+                <span class="h-ico"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.5-7 8-7s8 3 8 7"/></svg></span>
+                <div><b>Reseller</b><small>Partner account</small></div>
+                <span class="chip on">Active</span>
+              </div>
+              <div class="health-row">
+                <span class="h-ico"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 018 0v3"/></svg></span>
+                <div><b>Signed cookie</b><small>HttpOnly session on the server</small></div>
+                <span class="chip on">Secure</span>
+              </div>
+            </div>
+            <div class="btn-row" style="margin-top:14px">
+              <button class="btn danger logout" type="button">
+                <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4h3a2 2 0 012 2v12a2 2 0 01-2 2h-3"/><path d="M10 17l5-5-5-5M15 12H3"/></svg>
+                Log out
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+    </main>
+  </div>
+</div>
+
+<dialog id="dlg"></dialog>
+<div id="toasts" class="toasts" role="status" aria-live="polite"></div>
+<script src="{{ url_for('static', filename='ui.js') }}"></script>
+<script src="{{ url_for('static', filename='reseller.js') }}"></script>
+</body>
+</html>

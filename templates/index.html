@@ -1,0 +1,826 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#06070b">
+<meta name="color-scheme" content="dark">
+<title>APEX PANEL · Admin</title>
+<link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="{{ url_for('static', filename='theme.css') }}">
+</head>
+<body class="theme-admin">
+<a class="sr-only" href="#main">Skip to content</a>
+
+<!-- ============================== LOGIN ============================== -->
+<div id="loginView" class="auth hidden">
+  <div class="auth-card">
+    <div class="auth-brand">
+      <span class="mark">N</span>
+      <div><strong>APEX PANEL</strong><small>License infrastructure</small></div>
+    </div>
+    <h1>Welcome back</h1>
+    <p class="sub">Sign in with your private admin key to manage licenses, resellers, switches and live app updates.</p>
+    <form id="loginForm" autocomplete="off">
+      <label class="field">
+        <span class="field-label">Admin key</span>
+        <span class="input-wrap">
+          <input id="adminKey" type="password" autocomplete="current-password" placeholder="Enter your private admin key" spellcheck="false">
+          <button type="button" class="icon-btn" id="toggleKey" aria-label="Show admin key">
+            <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></svg>
+          </button>
+        </span>
+      </label>
+      <button id="loginBtn" class="btn primary wide" type="submit">Unlock panel</button>
+      <p class="form-msg err" id="loginErr" role="alert"></p>
+    </form>
+    <div class="auth-foot">
+      <a href="/reseller/login">Reseller portal</a>
+      <span class="secure">
+        <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5.5c0 4.4-3 8-7 9.5-4-1.5-7-5.1-7-9.5V6z"/><path d="M9.2 12l2 2 3.6-4"/></svg>
+        AES-256-GCM at rest
+      </span>
+    </div>
+  </div>
+  <p class="auth-note">Sessions are signed and HTTP-only. Your admin key is verified on the server and never stored in the browser.</p>
+</div>
+
+<!-- =============================== APP =============================== -->
+<div id="appView" class="layout hidden">
+  <div class="scrim" id="scrim"></div>
+
+  <aside class="sidebar" id="sidebar">
+    <div class="side-head">
+      <span class="mark">N</span>
+      <div class="side-brand"><strong>APEX PANEL</strong><small>Admin</small></div>
+      <button class="icon-btn side-close" id="sideClose" aria-label="Close menu">
+        <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+
+    <nav class="side-nav" aria-label="Main">
+      <div class="nav-group">
+        <div class="nav-label">Workspace</div>
+        <button class="nav-item on" data-tab="overview" data-title="Overview" data-group="Workspace">
+          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.6"/><rect x="14" y="3" width="7" height="7" rx="1.6"/><rect x="3" y="14" width="7" height="7" rx="1.6"/><rect x="14" y="14" width="7" height="7" rx="1.6"/></svg>
+          <span>Overview</span>
+        </button>
+        <button class="nav-item" data-tab="keys" data-title="License keys" data-group="Workspace">
+          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3"/></svg>
+          <span>License keys</span><span class="nav-count" id="navKeyCount">0</span>
+        </button>
+        <button class="nav-item" data-tab="resellers" data-title="Resellers" data-group="Workspace">
+          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.4"/><path d="M2.8 20c0-3.4 2.8-5.9 6.2-5.9s6.2 2.5 6.2 5.9"/><path d="M16 4.8a3 3 0 010 5.9M18 14c2 .9 3.2 3 3.2 6"/></svg>
+          <span>Resellers</span><span class="nav-count" id="navResCount">0</span>
+        </button>
+        <button class="nav-item" data-tab="switches" data-title="Switches" data-group="Workspace">
+          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h4M12 17h8"/><circle cx="15" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>
+          <span>Switches</span><span class="nav-count" id="navSwCount">0</span>
+        </button>
+      </div>
+      <div class="nav-group">
+        <div class="nav-label">Experience</div>
+        <button class="nav-item" data-tab="update" data-title="App update" data-group="Experience">
+          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M13.5 4.5c3-3 6.5-2.5 6.5-2.5s.5 3.5-2.5 6.5l-3.6 3.6-4-4z"/><path d="M9.9 8.1L6 12l6 6 3.9-3.9"/><path d="M6 16l-2 4 4-2"/></svg>
+          <span>App update</span>
+        </button>
+        <button class="nav-item" data-tab="brand" data-title="Brand &amp; overlay" data-group="Experience">
+          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="8.4" cy="9.4" r="1.1"/><circle cx="12" cy="7.6" r="1.1"/><circle cx="15.6" cy="9.4" r="1.1"/><path d="M12 21a2.3 2.3 0 010-4.6h2.2a2 2 0 002-2"/></svg>
+          <span>Brand &amp; overlay</span>
+        </button>
+        <button class="nav-item" data-tab="ui" data-title="UI &amp; text" data-group="Experience">
+          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4" width="17" height="16" rx="3"/><path d="M8 9h8M8 13h5"/></svg>
+          <span>UI &amp; text</span>
+        </button>
+      </div>
+      <div class="nav-group">
+        <div class="nav-label">System</div>
+        <button class="nav-item" data-tab="files" data-title="Files &amp; live code" data-group="System">
+          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6.5h6l2 3h10V19H3z"/></svg>
+          <span>Files &amp; live code</span><span class="nav-count" id="navFileCount">0</span>
+        </button>
+        <button class="nav-item" data-tab="api" data-title="Developer API" data-group="System">
+          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5M13.2 5l-2.4 14"/></svg>
+          <span>Developer API</span><span class="nav-count" id="navApiCount">0</span>
+        </button>
+      </div>
+    </nav>
+
+    <div class="side-foot">
+      <div class="live-card">
+        <span class="live-dot"></span>
+        <div><strong>Live sync active</strong><small>App changes reach devices in ~10s</small></div>
+      </div>
+      <button class="side-user logout" type="button">
+        <span class="avatar">AD</span>
+        <span class="su-meta"><strong>Administrator</strong><small>Full access</small></span>
+        <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4h3a2 2 0 012 2v12a2 2 0 01-2 2h-3"/><path d="M10 17l5-5-5-5M15 12H3"/></svg>
+      </button>
+    </div>
+  </aside>
+
+  <div class="main-wrap">
+    <header class="topbar">
+      <button class="icon-btn menu-btn" id="menuBtn" aria-label="Open menu">
+        <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      </button>
+      <div class="crumb">
+        <span class="eyebrow" id="crumbSection">Workspace</span>
+        <h1 id="pageTitle">Overview</h1>
+      </div>
+      <div class="top-actions">
+        <span class="status-pill checking" id="serverPill"><i></i><span id="serverPillText">Checking…</span></span>
+        <button class="icon-btn hide-xs" id="refreshBtn" title="Refresh data" aria-label="Refresh data">
+          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 109-9 9 9 0 00-7.5 4"/><path d="M3 4v5h5"/></svg>
+        </button>
+        <a class="icon-btn hide-xs" href="/reseller/login" target="_blank" rel="noopener" title="Open reseller portal" aria-label="Open reseller portal">
+          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9"/><path d="M19 14v5a2 2 0 01-2 2H5a2 2 0 01-2-2V7a2 2 0 012-2h5"/></svg>
+        </a>
+        <button class="icon-btn logout" title="Log out" aria-label="Log out">
+          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4h3a2 2 0 012 2v12a2 2 0 01-2 2h-3"/><path d="M10 17l5-5-5-5M15 12H3"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <main class="main-pad" id="main">
+
+      <!-- ============================ OVERVIEW ============================ -->
+      <section id="tab-overview" class="page">
+        <div class="hero">
+          <div class="hero-copy">
+            <span class="eyebrow"><span class="dot"></span>Control room</span>
+            <h2>Everything that powers your license business.</h2>
+            <p>A single, real-time view of keys, resellers, device bindings and the app code that is currently live on every device.</p>
+          </div>
+          <div class="hero-actions">
+            <button class="btn primary" data-goto="keys">
+              <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+              Generate keys
+            </button>
+            <button class="btn ghost" data-goto="resellers">Manage resellers</button>
+          </div>
+        </div>
+
+        <div class="kpi-grid">
+          <button class="kpi clickable" data-goto="keys">
+            <div class="kpi-top"><span class="kpi-label">Total licenses</span><span class="kpi-ico"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3"/></svg></span></div>
+            <div class="kpi-val" id="ovKeysTotal">0</div>
+            <div class="kpi-sub"><b id="ovKeysActive">0</b> active right now</div>
+          </button>
+          <button class="kpi clickable" data-goto="keys">
+            <div class="kpi-top"><span class="kpi-label">Paid licenses</span><span class="kpi-ico"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8l4-4h10l4 4v3l-2 1v7H5v-7L3 11z"/><path d="M9 12h6"/></svg></span></div>
+            <div class="kpi-val" id="ovPaid">0</div>
+            <div class="kpi-sub"><span id="ovPaidPct">0%</span> of all keys are paid</div>
+          </button>
+          <button class="kpi clickable" data-goto="resellers">
+            <div class="kpi-top"><span class="kpi-label">Resellers</span><span class="kpi-ico"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.4"/><path d="M2.8 20c0-3.4 2.8-5.9 6.2-5.9s6.2 2.5 6.2 5.9"/><path d="M16 4.8a3 3 0 010 5.9M18 14c2 .9 3.2 3 3.2 6"/></svg></span></div>
+            <div class="kpi-val" id="ovResellers">0</div>
+            <div class="kpi-sub"><span id="ovResellersActive">0</span> active accounts</div>
+          </button>
+          <button class="kpi clickable" data-goto="resellers">
+            <div class="kpi-top"><span class="kpi-label">Credits in circulation</span><span class="kpi-ico"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="5" width="19" height="14" rx="3"/><path d="M2.5 10h19M6 15h4"/></svg></span></div>
+            <div class="kpi-val" id="ovCredits">0</div>
+            <div class="kpi-sub">spendable across all resellers</div>
+          </button>
+          <button class="kpi clickable" data-goto="switches">
+            <div class="kpi-top"><span class="kpi-label">Switches</span><span class="kpi-ico"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h4M12 17h8"/><circle cx="15" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></span></div>
+            <div class="kpi-val" id="ovSwitches">0</div>
+            <div class="kpi-sub"><span id="ovSwitchesPaid">0</span> paid-only switches</div>
+          </button>
+          <button class="kpi clickable" data-goto="files">
+            <div class="kpi-top"><span class="kpi-label">Hosted files</span><span class="kpi-ico"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6.5h6l2 3h10V19H3z"/></svg></span></div>
+            <div class="kpi-val" id="ovFiles">0</div>
+            <div class="kpi-sub" id="ovFilesSize">0 MB stored</div>
+          </button>
+          <button class="kpi clickable" data-goto="api">
+            <div class="kpi-top"><span class="kpi-label">API keys</span><span class="kpi-ico"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5M13.2 5l-2.4 14"/></svg></span></div>
+            <div class="kpi-val" id="ovApi">0</div>
+            <div class="kpi-sub"><span id="ovApiActive">0</span> active integrations</div>
+          </button>
+          <button class="kpi clickable" data-goto="update">
+            <div class="kpi-top"><span class="kpi-label">App update</span><span class="kpi-ico"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></span></div>
+            <div class="kpi-val" id="ovUpdate">Off</div>
+            <div class="kpi-sub" id="ovUpdateSub">no update pushed</div>
+          </button>
+        </div>
+
+        <div class="overview-grid">
+          <div class="stack">
+            <div class="card">
+              <div class="card-head">
+                <div><h3>License health</h3><p>Live split of every key stored on the server.</p></div>
+                <span class="tag chip accent">Real-time</span>
+              </div>
+              <div class="donut-wrap">
+                <div class="donut" id="ovDonut" style="--on:0;--exp:0;--off:0">
+                  <div class="donut-center"><b id="ovDonutTotal">0</b><span>keys</span></div>
+                </div>
+                <div class="donut-legend">
+                  <div class="dl"><i class="sw-ok"></i>Active <b id="ovDonutOn">0</b></div>
+                  <div class="dl"><i class="sw-warn"></i>Expired <b id="ovDonutExp">0</b></div>
+                  <div class="dl"><i class="sw-bad"></i>Disabled <b id="ovDonutOff">0</b></div>
+                </div>
+              </div>
+              <div class="divider"></div>
+              <div class="section-title" style="margin:0 0 8px">
+                <h3>Recent keys</h3>
+                <button class="btn sm ghost" data-goto="keys">View all</button>
+              </div>
+              <div class="recent" id="ovRecent"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <div><h3>Live app code</h3><p>Code currently published to every device from this panel.</p></div>
+              </div>
+              <div class="health-list" id="ovLiveCode"></div>
+            </div>
+          </div>
+
+          <div class="stack">
+            <div class="card">
+              <div class="card-head"><div><h3>Quick actions</h3><p>Jump straight to the job.</p></div></div>
+              <div class="quick-grid">
+                <button class="quick" data-goto="keys"><span class="q-ico"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span><span><b>Generate keys</b><small>Bulk or custom</small></span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+                <button class="quick" data-goto="resellers"><span class="q-ico"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.4"/><path d="M2.8 20c0-3.4 2.8-5.9 6.2-5.9s6.2 2.5 6.2 5.9"/><path d="M16 4.8a3 3 0 010 5.9M18 14c2 .9 3.2 3 3.2 6"/></svg></span><span><b>Add reseller</b><small>Credits &amp; access</small></span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+                <button class="quick" data-goto="ui"><span class="q-ico"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4" width="17" height="16" rx="3"/><path d="M8 9h8M8 13h5"/></svg></span><span><b>Edit app UI</b><small>Text &amp; colours</small></span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+                <button class="quick" data-goto="files"><span class="q-ico"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 20h16"/></svg></span><span><b>Push live code</b><small>floating.lua</small></span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-head"><div><h3>System health</h3><p>Security and service checks.</p></div></div>
+              <div class="health-list">
+                <div class="health-row">
+                  <span class="h-ico"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg></span>
+                  <div><b>Server</b><small id="ovServerSub">Checking /health…</small></div>
+                  <span class="chip" id="ovServerChip">…</span>
+                </div>
+                <div class="health-row">
+                  <span class="h-ico"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5.5c0 4.4-3 8-7 9.5-4-1.5-7-5.1-7-9.5V6z"/><path d="M9.2 12l2 2 3.6-4"/></svg></span>
+                  <div><b>Encryption at rest</b><small>AES-256-GCM · per-record AAD</small></div>
+                  <span class="chip on">Enabled</span>
+                </div>
+                <div class="health-row">
+                  <span class="h-ico"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 018 0v3"/></svg></span>
+                  <div><b>Admin session</b><small>Signed cookie · HttpOnly</small></div>
+                  <span class="chip on">Secure</span>
+                </div>
+                <div class="health-row">
+                  <span class="h-ico"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 010 18M12 3a15 15 0 000 18"/></svg></span>
+                  <div><b>Client API</b><small>/api/public/config &amp; verify-key</small></div>
+                  <span class="chip on">Online</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================== KEYS ============================== -->
+      <section id="tab-keys" class="page hidden">
+        <div class="page-head">
+          <div>
+            <h2>License keys</h2>
+            <p>Generate, search, edit and revoke device-bound or any-device licenses.</p>
+          </div>
+          <div class="page-actions">
+            <button class="btn primary" id="keysJump">
+              <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+              Generate keys
+            </button>
+          </div>
+        </div>
+
+        <div class="summary" id="kSummary"></div>
+
+        <div class="split">
+          <div class="card highlight" id="genCard">
+            <div class="card-head">
+              <div><h3>Generate licenses</h3><p>Keys are created instantly and signed into the encrypted vault.</p></div>
+              <span class="chip accent tag">Bulk ready</span>
+            </div>
+            <div class="form-grid">
+              <div class="field">
+                <label class="field-label" for="kPrefix">Prefix</label>
+                <input id="kPrefix" value="NDX" maxlength="12" spellcheck="false">
+              </div>
+              <div class="field">
+                <label class="field-label" for="kCount">How many <span class="opt">1–100</span></label>
+                <input id="kCount" type="number" min="1" max="100" value="1">
+              </div>
+              <div class="field">
+                <label class="field-label" for="kDays">Validity <span class="opt">days · 0 = never</span></label>
+                <input id="kDays" type="number" min="0" value="30">
+              </div>
+              <div class="field">
+                <label class="field-label" for="kTier">Key type</label>
+                <select id="kTier"><option value="free">Free — standard access</option><option value="paid">Paid — premium switches</option></select>
+              </div>
+              <div class="field">
+                <label class="field-label" for="kNote">Note <span class="opt">optional</span></label>
+                <input id="kNote" maxlength="120" placeholder="Customer name or order ID">
+              </div>
+              <div class="field">
+                <label class="field-label" for="kCustom">Custom key <span class="opt">count must be 1</span></label>
+                <input id="kCustom" placeholder="APEX-MYKEY" maxlength="40" spellcheck="false">
+              </div>
+              <div class="field span-2">
+                <label class="field-label" for="kDev">Device IDs <span class="opt">comma separated</span></label>
+                <input id="kDev" placeholder="a1b2c3d4e5f60718, 9f8e7d6c5b4a3210" spellcheck="false">
+              </div>
+              <label class="switch span-2" id="kUnlRow">
+                <input type="checkbox" id="kUnl" checked>
+                <span class="track"></span>
+                <span class="sw-text"><b>Works on any device</b><small>Untick to lock this key to the device IDs above. Locked keys bind to the first device that verifies.</small></span>
+              </label>
+            </div>
+            <div class="btn-row" style="margin-top:18px">
+              <button class="btn primary" id="kGen">
+                <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.6 4.4L18 9l-4.4 1.6L12 15l-1.6-4.4L6 9l4.4-1.6z"/></svg>
+                Generate keys
+              </button>
+            </div>
+            <p class="form-msg" id="kMsg"></p>
+            <div id="kOut" class="hidden" style="margin-top:16px">
+              <div class="api-key-out">
+                <div class="ako-label">New keys — copy now</div>
+                <textarea id="kOutText" readonly spellcheck="false"></textarea>
+                <div class="btn-row" style="margin-top:8px"><button class="btn sm ghost" id="kCopyAll">
+                  <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
+                  Copy all</button></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="preview-panel">
+            <div class="pp-label">Live preview</div>
+            <div class="key-visual">
+              <div class="kv-chip"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3"/></svg> License key</div>
+              <div class="kv-key" id="kPreview">APEX-????-????</div>
+              <div class="kv-foot">
+                <span class="chip" id="kPrevTier">Free</span>
+                <span class="chip" id="kPrevDevice">Any device</span>
+              </div>
+            </div>
+            <div class="preview-list">
+              <div class="pl"><span>Quantity</span><b id="kSumCount">1 key</b></div>
+              <div class="pl"><span>Validity</span><b id="kSumDays">30 days</b></div>
+              <div class="pl"><span>Expires</span><b id="kSumExpiry">—</b></div>
+              <div class="pl"><span>Binding</span><b id="kSumDev">Any device</b></div>
+            </div>
+            <div class="callout" style="margin-top:16px">
+              <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>
+              <span>Keys are stored encrypted and appear in the app instantly. Device-locked keys bind to the next device that verifies.</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="toolbar" style="margin-top:26px">
+          <h3 style="font-size:15px">All licenses <span class="chip" id="kShown">0 shown</span></h3>
+          <div class="searchbox">
+            <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/></svg>
+            <input id="kSearch" type="search" placeholder="Search key, note or device" aria-label="Search licenses">
+          </div>
+        </div>
+        <div id="kList"></div>
+      </section>
+
+      <!-- ============================ RESELLERS =========================== -->
+      <section id="tab-resellers" class="page hidden">
+        <div class="page-head">
+          <div>
+            <h2>Resellers</h2>
+            <p>Give partners credits, let them create their own keys, and keep every balance accountable.</p>
+          </div>
+          <div class="page-actions">
+            <button class="btn ghost" id="rCopyLink">
+              <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 007.5.5l2-2a5 5 0 00-7-7l-1.2 1.2"/><path d="M14 11a5 5 0 00-7.5-.5l-2 2a5 5 0 007 7l1.2-1.2"/></svg>
+              Copy login link
+            </button>
+          </div>
+        </div>
+
+        <div class="callout" style="margin-bottom:18px">
+          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>
+          <span>Reseller portal: <a id="rLink" href="/reseller/login" target="_blank" rel="noopener"></a> — accounts can only see and manage their own keys.</span>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><div><h3>Add a reseller</h3><p>Create an account, set its opening balance and choose its key permissions.</p></div></div>
+          <form id="rForm" class="form-grid">
+            <div class="field">
+              <label class="field-label" for="rUser">Username</label>
+              <input id="rUser" maxlength="24" autocomplete="off" autocapitalize="none" placeholder="usman" spellcheck="false">
+            </div>
+            <div class="field">
+              <label class="field-label" for="rPass">Password <span class="opt">8+ characters</span></label>
+              <input id="rPass" type="text" maxlength="128" autocomplete="off" placeholder="Temporary password">
+            </div>
+            <div class="field">
+              <label class="field-label" for="rCredits">Starting credits</label>
+              <input id="rCredits" type="number" min="0" value="100">
+            </div>
+            <label class="switch" style="align-self:end">
+              <input type="checkbox" id="rUnl">
+              <span class="track"></span>
+              <span class="sw-text"><b>Any-device keys</b><small>Allow this reseller to create keys without a device lock.</small></span>
+            </label>
+            <div class="span-2 btn-row">
+              <button class="btn primary" id="rAdd" type="submit">
+                <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+                Add reseller
+              </button>
+            </div>
+            <p class="form-msg span-2" id="rMsg"></p>
+          </form>
+        </div>
+
+        <div class="section-title"><h3>Accounts <span class="count" id="rCount">0</span></h3></div>
+        <div id="rList" class="people"></div>
+
+        <div class="card" style="margin-top:26px">
+          <div class="card-head">
+            <div><h3>Key prices in credits</h3><p>What resellers pay for each plan. Free and paid keys can be priced separately.</p></div>
+            <span class="chip accent tag">Credit economy</span>
+          </div>
+          <div class="plans">
+            <div class="plan-row plan-head"><span>Days</span><span>Free key</span><span>Paid key</span><span></span></div>
+            <div id="pList"></div>
+          </div>
+          <div class="btn-row" style="margin-top:14px">
+            <button class="btn primary" id="pSave">Save prices</button>
+            <button class="btn ghost" id="pAdd">
+              <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+              Add plan
+            </button>
+          </div>
+          <p class="form-msg" id="pMsg"></p>
+        </div>
+      </section>
+
+      <!-- ============================= SWITCHES =========================== -->
+      <section id="tab-switches" class="page hidden">
+        <div class="page-head">
+          <div><h2>Switches</h2><p>Control the feature list inside the app, where files land, and which keys can use each switch.</p></div>
+          <div class="page-actions">
+            <button class="btn primary" id="sAdd">
+              <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+              Add switch
+            </button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><div><h3>Global destination</h3><p>Default folder used when a switch has no path of its own.</p></div></div>
+          <div class="form-grid">
+            <div class="field span-2">
+              <label class="field-label" for="gPath">Default folder</label>
+              <input id="gPath" placeholder="/storage/emulated/0/Android/data/.../files/" spellcheck="false">
+              <span class="hint">Leave empty to let each switch define its own destination.</span>
+            </div>
+          </div>
+          <div class="btn-row" style="margin-top:14px"><button class="btn primary" id="gSave">Save path</button></div>
+          <p class="form-msg" id="gMsg"></p>
+        </div>
+
+        <div class="section-title"><h3>All switches <span class="count" id="sCount">0</span></h3></div>
+        <div id="sList"></div>
+      </section>
+
+      <!-- ============================== UPDATE =========================== -->
+      <section id="tab-update" class="page hidden">
+        <div class="page-head"><div><h2>App update</h2><p>Publish a new version prompt to every app install below the version code you set.</p></div></div>
+
+        <div class="split">
+          <div class="card">
+            <div class="card-head"><div><h3>Update dialog</h3><p>The dialog users see when a new build is available.</p></div></div>
+            <label class="switch" style="margin-bottom:18px">
+              <input type="checkbox" id="uEnabled">
+              <span class="track"></span>
+              <span class="sw-text"><b>Show the update dialog in the app</b><small>Turn off to hide the prompt without losing your settings.</small></span>
+            </label>
+            <div class="form-grid">
+              <div class="field">
+                <label class="field-label" for="uCode">Version code</label>
+                <input id="uCode" type="number" min="0" value="2">
+                <span class="hint">Only installs with a lower version code see this. 0 shows it to everyone.</span>
+              </div>
+              <div class="field">
+                <label class="field-label" for="uName">Version name</label>
+                <input id="uName" placeholder="1.1">
+              </div>
+              <div class="field span-2">
+                <label class="field-label" for="uTitle">Title</label>
+                <input id="uTitle" placeholder="UPDATE AVAILABLE">
+              </div>
+              <div class="field span-2">
+                <label class="field-label" for="uMsg">Message</label>
+                <textarea id="uMsg" placeholder="What is new in this build"></textarea>
+              </div>
+              <div class="field">
+                <label class="field-label" for="uBtn">Button text</label>
+                <input id="uBtn" placeholder="UPDATE NOW">
+              </div>
+              <div class="field">
+                <label class="field-label" for="uUrl">Download link</label>
+                <input id="uUrl" placeholder="https://…" spellcheck="false">
+              </div>
+              <label class="switch span-2">
+                <input type="checkbox" id="uForce">
+                <span class="track"></span>
+                <span class="sw-text"><b>Force update</b><small>Users cannot dismiss the dialog until they update.</small></span>
+              </label>
+            </div>
+            <div class="btn-row" style="margin-top:18px">
+              <button class="btn primary" id="uSave">Save &amp; push live</button>
+              <button class="btn ghost" id="uOff">Turn off</button>
+            </div>
+            <p class="form-msg" id="uMsgOut"></p>
+          </div>
+
+          <div class="preview-panel">
+            <div class="pp-label">In-app preview</div>
+            <div class="phone-preview">
+              <div class="mock-dialog">
+                <div class="md-ico"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></div>
+                <h4 id="uPreviewTitle">UPDATE AVAILABLE</h4>
+                <p id="uPreviewMsg">What is new in this build</p>
+                <div class="mock-btn" id="uPreviewBtn">UPDATE NOW</div>
+              </div>
+            </div>
+            <div class="callout" style="margin-top:16px">
+              <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>
+              <span>Changes reach devices on their next brand poll, about 10 seconds.</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- =============================== BRAND =========================== -->
+      <section id="tab-brand" class="page hidden">
+        <div class="page-head"><div><h2>Brand &amp; overlay</h2><p>Your app name, icon and the floating text that sits under the camera.</p></div></div>
+
+        <div class="card">
+          <div class="card-head"><div><h3>App identity</h3><p>Logo and name are pushed to every app install within seconds.</p></div><span class="chip accent tag">Live push</span></div>
+          <div class="brand-edit">
+            <div id="bPrev" class="logoPrev">APEX</div>
+            <div class="brand-fields">
+              <div class="field">
+                <label class="field-label" for="bName">App name</label>
+                <input id="bName" maxlength="24" placeholder="APEX PANEL">
+              </div>
+              <div class="field">
+                <label class="field-label" for="bFile">Logo <span class="opt">PNG or JPG · cropped square</span></label>
+                <input id="bFile" type="file" accept="image/*">
+                <span class="hint">Used on the floating bubble and the menu header. Choose a new file only when you want to replace it.</span>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="bPin">
+                <span class="track"></span>
+                <span class="sw-text"><b>Refresh the home-screen shortcut</b><small>The phone may ask the user to confirm “Add” once.</small></span>
+              </label>
+            </div>
+          </div>
+          <div class="btn-row" style="margin-top:18px">
+            <button class="btn primary" id="bSave">Save &amp; push live</button>
+            <button class="btn ghost" id="bClearLogo">Remove logo</button>
+            <button class="btn danger" id="bReset">Reset to default</button>
+          </div>
+          <p class="form-msg" id="bMsg"></p>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><div><h3>Overlay text</h3><p>The small label shown under the camera once a license is verified.</p></div></div>
+          <div class="split" style="align-items:start">
+            <div>
+              <label class="switch" style="margin-bottom:16px">
+                <input type="checkbox" id="oEn" checked>
+                <span class="track"></span>
+                <span class="sw-text"><b>Show the overlay on users’ screens</b><small>Disable to hide it without resetting the look.</small></span>
+              </label>
+              <div class="form-grid">
+                <div class="field span-2">
+                  <label class="field-label" for="oText">Text</label>
+                  <input id="oText" maxlength="40" placeholder="APEX PANEL">
+                </div>
+                <div class="field">
+                  <label class="field-label" for="oColor">Colour</label>
+                  <input id="oColor" type="color" value="#35d8ff">
+                </div>
+                <div class="field">
+                  <label class="field-label" for="oSize">Size <span class="opt">6–40</span></label>
+                  <input id="oSize" type="number" min="6" max="40" value="12">
+                </div>
+                <div class="field">
+                  <label class="field-label" for="oTop">Offset below camera <span class="opt">dp</span></label>
+                  <input id="oTop" type="number" min="-10" max="300" value="2">
+                </div>
+                <label class="switch" style="align-self:end">
+                  <input type="checkbox" id="oBold" checked>
+                  <span class="track"></span>
+                  <span class="sw-text"><b>Bold</b><small>Heavier stroke.</small></span>
+                </label>
+              </div>
+            </div>
+            <div>
+              <div class="pp-label">Overlay preview</div>
+              <div id="oPrev" class="ovPreview">APEX PANEL</div>
+              <p class="hint">The real overlay uses a transparent window over the camera.</p>
+            </div>
+          </div>
+          <div class="btn-row" style="margin-top:18px">
+            <button class="btn primary" id="oSave">Save &amp; push live</button>
+            <button class="btn danger" id="oReset">Reset to default</button>
+          </div>
+          <p class="form-msg" id="oMsg"></p>
+        </div>
+      </section>
+
+      <!-- ============================= UI & TEXT ========================= -->
+      <section id="tab-ui" class="page hidden">
+        <div class="page-head"><div><h2>UI &amp; text</h2><p>Rewrite every label in the app, tune the floating panel palette and add your own buttons.</p></div></div>
+
+        <div class="card">
+          <div class="card-head"><div><h3>App text</h3><p>Leave a field empty to use the built-in default. Changes reach users in about 10 seconds.</p></div></div>
+          <div id="uiTexts"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><div><h3>Floating panel colours &amp; size</h3><p>Only ticked colours override the app defaults.</p></div></div>
+          <div id="uiStyle" class="color-grid"></div>
+          <div class="form-grid" style="margin-top:16px">
+            <div class="field">
+              <label class="field-label" for="uiW">Panel width <span class="opt">220–380 dp</span></label>
+              <input id="uiW" type="number" min="220" max="380" placeholder="290">
+            </div>
+            <div class="field">
+              <label class="field-label" for="uiRows">Visible rows before scroll <span class="opt">1–8</span></label>
+              <input id="uiRows" type="number" min="1" max="8" placeholder="3">
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><div><h3>Extra text &amp; buttons</h3><p>Add your own labels or links to the floating panel. Position them at the top, bottom, every tab or one specific tab.</p></div></div>
+          <div id="uiExtras"></div>
+          <div class="btn-row" style="margin-top:12px">
+            <button class="btn ghost" id="uiAddText">
+              <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+              Add text
+            </button>
+            <button class="btn ghost" id="uiAddBtn">
+              <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+              Add button
+            </button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="btn-row">
+            <button class="btn primary" id="uiSave">Save &amp; push live</button>
+            <button class="btn danger" id="uiReset">Reset all to default</button>
+          </div>
+          <p class="form-msg" id="uiMsg"></p>
+        </div>
+      </section>
+
+      <!-- ============================== FILES ============================ -->
+      <section id="tab-files" class="page hidden">
+        <div class="page-head"><div><h2>Files &amp; live code</h2><p>Ship Lua directly to installed apps or host update packages. Everything is encrypted at rest.</p></div></div>
+
+        <div class="split">
+          <div class="card">
+            <div class="card-head"><div><h3>Live floating.lua</h3><p>Replace the floating panel code inside every app — no APK update needed.</p></div><span class="chip accent tag">Hot swap</span></div>
+            <div id="rfStatus" class="status-banner"></div>
+            <label class="dropzone">
+              <span class="dz-ico"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 20h16"/></svg></span>
+              <span class="dz-text"><b>Choose floating.lua</b><small>Plain UTF-8 Lua source, up to 400 KB</small></span>
+              <input id="rfFile" type="file" accept=".lua,text/plain" class="sr-only">
+            </label>
+            <div class="btn-row" style="margin-top:12px">
+              <button class="btn primary" id="rfUpload">Upload &amp; push live</button>
+              <button class="btn danger" id="rfRevert">Revert to built-in</button>
+            </div>
+            <p class="form-msg" id="rfMsg"></p>
+            <div class="callout" style="margin-top:14px">
+              <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>
+              <span>A broken file is rejected by the app, which falls back to its built-in panel. Test on your own phone first.</span>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head"><div><h3>Main.lua update</h3><p>Stage a full app source update. Supported apps activate it on their next launch.</p></div></div>
+            <div id="rmStatus" class="status-banner"></div>
+            <label class="dropzone">
+              <span class="dz-ico"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9"/><path d="M19 14v5a2 2 0 01-2 2H5a2 2 0 01-2-2V7a2 2 0 012-2h5"/></svg></span>
+              <span class="dz-text"><b>Choose main.lua</b><small>Full app source, plain text, up to 1 MB</small></span>
+              <input id="rmFile" type="file" accept=".lua,text/plain" class="sr-only">
+            </label>
+            <div class="btn-row" style="margin-top:12px">
+              <button class="btn primary" id="rmUpload">Upload main.lua</button>
+              <button class="btn danger" id="rmRevert">Revert to bundled</button>
+            </div>
+            <p class="form-msg" id="rmMsg"></p>
+            <div class="callout warn" style="margin-top:14px">
+              <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8v5M12 17h.01"/><circle cx="12" cy="12" r="9"/></svg>
+              <span>Remote main.lua runs code inside the app. Only upload trusted, tested source. Users must restart the app once.</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="card" style="margin-top:18px">
+          <div class="card-head"><div><h3>Upload a file</h3><p>Host update packages, config files or any asset up to 50 MB.</p></div></div>
+          <div class="form-grid">
+            <div class="field">
+              <label class="field-label" for="fName">Display name <span class="opt">optional</span></label>
+              <input id="fName" maxlength="80" placeholder="Update package or config file">
+            </div>
+            <div class="field">
+              <label class="field-label" for="fUpload">File</label>
+              <input id="fUpload" type="file">
+            </div>
+          </div>
+          <div class="btn-row" style="margin-top:14px">
+            <button class="btn primary" id="fUploadBtn">
+              <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 20h16"/></svg>
+              Upload file
+            </button>
+          </div>
+          <p class="form-msg" id="fMsg"></p>
+        </div>
+
+        <div class="section-title"><h3>Hosted files <span class="count" id="fCount">0</span></h3></div>
+        <div id="fList"></div>
+      </section>
+
+      <!-- =============================== API ============================= -->
+      <section id="tab-api" class="page hidden">
+        <div class="page-head">
+          <div><h2>Developer API</h2><p>Scoped API keys for bots, websites and external tools. Every request is logged by last use.</p></div>
+          <div class="page-actions">
+            <a class="btn ghost" href="/api/v1/openapi.json" target="_blank" rel="noopener">
+              <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9"/><path d="M19 14v5a2 2 0 01-2 2H5a2 2 0 01-2-2V7a2 2 0 012-2h5"/></svg>
+              OpenAPI spec
+            </a>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><div><h3>Create an API key</h3><p>Pick only the scopes the integration actually needs.</p></div></div>
+          <div class="form-grid">
+            <div class="field span-2">
+              <label class="field-label" for="apiName">Key name</label>
+              <input id="apiName" maxlength="60" placeholder="Telegram bot · Production">
+            </div>
+            <div class="field span-2">
+              <label class="field-label">Permissions</label>
+              <div id="apiScopes" class="scope-grid"></div>
+            </div>
+          </div>
+          <div class="btn-row" style="margin-top:16px">
+            <button class="btn primary" id="apiCreate">
+              <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+              Create API key
+            </button>
+          </div>
+          <p class="form-msg" id="apiMsg"></p>
+          <div id="apiOut" class="hidden" style="margin-top:16px">
+            <div class="api-key-out">
+              <div class="ako-label">New API key — shown once, copy it now</div>
+              <textarea id="apiOutText" readonly spellcheck="false"></textarea>
+              <div class="btn-row" style="margin-top:8px"><button class="btn sm ghost" id="apiCopyOut">
+                <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
+                Copy API key</button></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="section-title"><h3>API keys <span class="count" id="apiCount">0</span></h3></div>
+        <div id="apiList"></div>
+
+        <div class="card" style="margin-top:18px">
+          <div class="card-head">
+            <div><h3>REST API v1 reference</h3><p>Send the key as <code>X-API-Key</code> or <code>Authorization: Bearer</code>.</p></div>
+            <button class="btn sm ghost" id="apiCopyCurl">
+              <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
+              Copy curl example
+            </button>
+          </div>
+          <pre id="apiDocs" class="codebox"></pre>
+        </div>
+      </section>
+
+    </main>
+  </div>
+</div>
+
+<dialog id="dlg"></dialog>
+<div id="toasts" class="toasts" role="status" aria-live="polite"></div>
+<script src="{{ url_for('static', filename='ui.js') }}"></script>
+<script src="{{ url_for('static', filename='admin.js') }}"></script>
+</body>
+</html>
