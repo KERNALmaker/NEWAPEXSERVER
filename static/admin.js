@@ -1153,7 +1153,7 @@ $("#apiList").addEventListener("click", async e => {
 /* ------------------------------------------------------------------- boot */
 let activate = null;
 function bootTabs() {
-  activate = bindTabs(["overview", "keys", "resellers", "switches", "update", "brand", "ui", "files", "api"]);
+  activate = bindTabs(["overview", "keys", "resellers", "switches", "update", "brand", "ui", "files", "api", "memory", "location", "holo"]);
   document.addEventListener("ndx:tab", e => {
     if (e.detail.tab === "overview") renderOverview();
     if (e.detail.tab === "keys") renderKeys();
