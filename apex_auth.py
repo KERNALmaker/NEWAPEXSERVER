@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import secrets
 import time
 from functools import wraps
@@ -23,6 +24,7 @@ from pathlib import Path
 from flask import Blueprint, Response, jsonify, request
 
 import apex_proto as P
+from apex_settings import update_section, maintenance_section
 
 BASE_DIR = Path(__file__).resolve().parent
 GATE_PATH = "/api/v1/public/gate"
@@ -117,15 +119,30 @@ def _parse_token(token: str):
     return claims, payload, sig
 
 
-def create_apex_auth_blueprint(db, read_settings, all_switches, decrypt_json, encrypt_json):
+def create_apex_auth_blueprint(db, read_settings, all_switches, decrypt_json, encrypt_json, auth_db=None, audit=None):
     bp = Blueprint("apex_auth", __name__)
+    if auth_db is None:
+        auth_db = db
+
+    def alog(category, action, **kw):
+        if audit is not None:
+            audit.record(category, action, **kw)
+
+    def secret_ref(value, length=12):
+        return hashlib.sha256(str(value or "").encode("utf-8")).hexdigest()[:length]
+
+    def mask_key(key):
+        key = str(key or "")
+        if len(key) <= 10:
+            return "key:" + secret_ref(key, 8)
+        return key[:4] + "…" + key[-4:]
     key = P.load_signing_key(
         str(BASE_DIR / "apex_signing_key.json"),
         os_environ_signing_key(),
     )
     pub_xy = (key["x"], key["y"])
 
-    with db() as con:
+    with auth_db() as con:
         con.execute(
             """
             CREATE TABLE IF NOT EXISTS apex_handshakes (
@@ -156,7 +173,7 @@ def create_apex_auth_blueprint(db, read_settings, all_switches, decrypt_json, en
         )
         con.execute("CREATE INDEX IF NOT EXISTS idx_apex_hs_exp ON apex_handshakes(exp)")
 
-    def _token_valid(con, token: str, hid_hex: str, expected_type: int, need_session: bool = True):
+    def _token_valid(acon, token: str, hid_hex: str, expected_type: int, need_session: bool = True):
         """Verify token signature + claims + (optionally) the session row."""
         parsed = _parse_token(token)
         if not parsed:
@@ -175,13 +192,13 @@ def create_apex_auth_blueprint(db, read_settings, all_switches, decrypt_json, en
         if claims["hid"] != hid_hex:
             return None
         if expected_type == P.TOKEN_SESSION:
-            hs = con.execute("SELECT install, cert, exp FROM apex_handshakes WHERE hid=?", (hid_hex,)).fetchone()
+            hs = acon.execute("SELECT install, cert, exp FROM apex_handshakes WHERE hid=?", (hid_hex,)).fetchone()
             if not hs or not hs["install"] or claims["install"] != hs["install"] or claims["field"].hex() != hs["cert"]:
                 return None
             if hs["exp"] < now:
                 return None
             if need_session:
-                row = con.execute(
+                row = acon.execute(
                     "SELECT sid, hid, install, cert, tier, exp, active FROM apex_sessions WHERE sid=?",
                     (claims["sid"],),
                 ).fetchone()
@@ -193,12 +210,12 @@ def create_apex_auth_blueprint(db, read_settings, all_switches, decrypt_json, en
                     return None
         return claims
 
-    def _new_session_token(con, sid: str, hid: str, install: str, cert: str, tier: str):
+    def _new_session_token(acon, sid: str, hid: str, install: str, cert: str, tier: str):
         token, exp = P.make_session_token(
             key, sid, hid, install, bytes.fromhex(cert), tier, ttl=SESSION_TTL
         )
         now = _now_s()
-        con.execute(
+        acon.execute(
             "INSERT INTO apex_sessions(sid,hid,install,cert,tier,key_hash,exp,last_seen,active) "
             "VALUES(?,?,?,?,?,?,?,?,1) ON CONFLICT(sid) DO UPDATE SET "
             "hid=excluded.hid, install=excluded.install, cert=excluded.cert, tier=excluded.tier, "
@@ -213,6 +230,7 @@ def create_apex_auth_blueprint(db, read_settings, all_switches, decrypt_json, en
         install = "".join(c for c in str(op.get("install", "")).lower() if c in "0123456789abcdef")
         cert = "".join(c for c in str(op.get("cert", "")).lower() if c in "0123456789abcdef")
         now = _now_ms()
+        status_settings = read_settings(con)
         base_resp = {
             "valid": False,
             "status": "invalid_request",
@@ -225,6 +243,8 @@ def create_apex_auth_blueprint(db, read_settings, all_switches, decrypt_json, en
             "serverTime": now,
             "retryAfter": 0,
             "heartbeat": HEARTBEAT_SEC,
+            "update": update_section(status_settings.get("update")),
+            "maintenance": maintenance_section(status_settings.get("maintenance")),
         }
         if not key_str:
             return base_resp
@@ -260,7 +280,7 @@ def create_apex_auth_blueprint(db, read_settings, all_switches, decrypt_json, en
         base_resp.update(valid=True, status="active", message="License verified successfully.")
         return base_resp, (key_str, tier, install, cert)
 
-    def _handle_op(con, op: dict, hid_hex: str) -> dict:
+    def _handle_op_inner(con, acon, op: dict, hid_hex: str) -> dict:
         action = str(op.get("op", ""))
         now = _now_s()
 
@@ -269,27 +289,28 @@ def create_apex_auth_blueprint(db, read_settings, all_switches, decrypt_json, en
             if isinstance(res, dict):
                 return {"ok": False, **res}
             base, (key_str, tier, install, cert) = res
-            cur = con.execute(
+            cur = acon.execute(
                 "UPDATE apex_handshakes SET install=?, cert=?, exp=? WHERE hid=?",
                 (install, cert, now + HANDSHAKE_TTL, hid_hex),
             )
             if cur.rowcount != 1:
                 return {"ok": False, "error": "handshake_expired", "valid": False, "status": "error"}
             sid = secrets.token_hex(16)
-            token, token_exp = _new_session_token(con, sid, hid_hex, install, cert, tier)
+            token, token_exp = _new_session_token(acon, sid, hid_hex, install, cert, tier)
             base.update(ok=True, token=token, tokenExp=token_exp, sid=sid, heartbeat=HEARTBEAT_SEC)
             return base
 
         if action == "config":
             token = str(op.get("token", ""))
             if token:
-                _token_valid(con, token, hid_hex, P.TOKEN_SESSION)
+                _token_valid(acon, token, hid_hex, P.TOKEN_SESSION)
             settings = read_settings(con)
             switches = all_switches(con)
             cfg = {
                 "global": settings.get("global", {}),
                 "switches": switches,
-                "update": settings.get("update", {}),
+                "update": update_section(settings.get("update")),
+                "maintenance": maintenance_section(settings.get("maintenance")),
                 "brand": settings.get("brand", {}),
                 "overlay": settings.get("overlay", {}),
                 "ui": settings.get("ui", {}),
@@ -304,26 +325,27 @@ def create_apex_auth_blueprint(db, read_settings, all_switches, decrypt_json, en
 
         if action == "heartbeat":
             token = str(op.get("token", ""))
-            claims = _token_valid(con, token, hid_hex, P.TOKEN_SESSION)
+            claims = _token_valid(acon, token, hid_hex, P.TOKEN_SESSION)
             if not claims:
                 return {"ok": False, "error": "session_invalid", "serverTime": _now_ms()}
             sid = claims["sid"]
             tier = "paid" if claims["attr"] & 1 else "free"
-            row = con.execute("SELECT install, cert, key_hash FROM apex_sessions WHERE sid=?", (sid,)).fetchone()
+            row = acon.execute("SELECT install, cert, key_hash FROM apex_sessions WHERE sid=?", (sid,)).fetchone()
             if not row:
                 return {"ok": False, "error": "session_invalid", "serverTime": _now_ms()}
             now_s = _now_s()
-            con.execute(
+            acon.execute(
                 "UPDATE apex_sessions SET exp=?, last_seen=? WHERE sid=?",
                 (now_s + SESSION_TTL, now_s, sid),
             )
-            con.execute("UPDATE apex_handshakes SET exp=? WHERE hid=?", (now_s + HANDSHAKE_TTL, hid_hex))
+            acon.execute("UPDATE apex_handshakes SET exp=? WHERE hid=?", (now_s + HANDSHAKE_TTL, hid_hex))
             new_token, token_exp = _new_session_token(
-                con, sid, hid_hex, row["install"], row["cert"], tier
+                acon, sid, hid_hex, row["install"], row["cert"], tier
             )
             # _new_session_token refreshed exp; fetch license expiry/note for convenience
             lic_row = None
             # key_hash isn't reversible; attributes come from the signed session only
+            status_settings = read_settings(con)
             return {
                 "ok": True,
                 "token": new_token,
@@ -332,11 +354,13 @@ def create_apex_auth_blueprint(db, read_settings, all_switches, decrypt_json, en
                 "tier": tier,
                 "heartbeat": HEARTBEAT_SEC,
                 "sessionExp": token_exp,
+                "update": update_section(status_settings.get("update")),
+                "maintenance": maintenance_section(status_settings.get("maintenance")),
             }
 
         if action == "grant":
             token = str(op.get("token", ""))
-            claims = _token_valid(con, token, hid_hex, P.TOKEN_SESSION)
+            claims = _token_valid(acon, token, hid_hex, P.TOKEN_SESSION)
             if not claims:
                 return {"ok": False, "error": "session_invalid", "status": "session_invalid", "serverTime": _now_ms()}
             feature = str(op.get("feature", "")).strip().lower()
@@ -351,6 +375,15 @@ def create_apex_auth_blueprint(db, read_settings, all_switches, decrypt_json, en
                 base = base[:-4]
             switches = all_switches(con)
             sw = switches.get(feature) or switches.get(base)
+            if sw is None:
+                for candidate in (feature, base):
+                    low = str(candidate).lower()
+                    for switch_id, switch_data in switches.items():
+                        if str(switch_id).lower() == low:
+                            sw = switch_data
+                            break
+                    if sw is not None:
+                        break
             if base not in BUILTIN_PATCHES and not isinstance(sw, dict):
                 return {"ok": False, "error": "unknown_feature", "status": "unknown_feature", "serverTime": _now_ms()}
             if isinstance(sw, dict):
@@ -379,12 +412,43 @@ def create_apex_auth_blueprint(db, read_settings, all_switches, decrypt_json, en
 
         return {"ok": False, "error": "unknown_op", "serverTime": _now_ms()}
 
+    def _handle_op(con, acon, op: dict, hid_hex: str) -> dict:
+        action = str(op.get("op", ""))
+        resp = _handle_op_inner(con, acon, op, hid_hex)
+        ok = bool(resp.get("ok"))
+        if action == "verify":
+            ok = ok and bool(resp.get("valid"))
+        outcome = "success" if ok else "denied"
+        details = {
+            "op": action or "unknown",
+            "ok": bool(resp.get("ok")),
+            "hid": hid_hex[:12],
+        }
+        for field in ("error", "status", "tier", "feature", "action", "message"):
+            if field in resp and resp.get(field) not in (None, ""):
+                details[field] = str(resp.get(field))[:120]
+        if action == "verify":
+            key = str(op.get("key", ""))
+            details.update({
+                "keyMask": mask_key(key),
+                "keyRef": secret_ref(key, 12),
+                "deviceRef": secret_ref(op.get("device_id", ""), 12),
+                "installRef": secret_ref(op.get("install", ""), 12),
+                "sid": str(resp.get("sid", ""))[:12],
+            })
+        alog("bot", action or "unknown_op", actor_type="client", actor_id="hid:" + hid_hex[:12],
+             subject=mask_key(op.get("key", "")) if action == "verify" else action or "gate",
+             outcome=outcome, details=details)
+        return resp
+
     @bp.post("/api/v1/public/handshake")
     def v1_handshake():
         p = request.get_json(silent=True) or {}
         cid = _b64d(p.get("cid"))
         cpub = _b64d(p.get("cpub"))
         if not cid or not cpub or len(cid) != 16 or len(cpub) != 65 or P.raw_to_point(cpub) is None:
+            alog("bot", "handshake", actor_type="client", subject="handshake", outcome="denied",
+                 details={"error": "bad_handshake"})
             return jsonify(ok=False, error="bad_handshake"), 400
         eph = secrets.randbelow(P.N - 1) + 1
         spub = P.point_to_raw(P.scalar_mult(eph))
@@ -392,16 +456,20 @@ def create_apex_auth_blueprint(db, read_settings, all_switches, decrypt_json, en
         hid_hex = hid.hex()
         shared = P.ecdh(eph, cpub)
         if not shared:
+            alog("bot", "handshake", actor_type="client", subject="handshake", outcome="denied",
+                 details={"error": "bad_handshake"})
             return jsonify(ok=False, error="bad_handshake"), 400
         k = P.derive_transport_key(shared, cid, hid, cpub, spub)
         sig = P.ecdsa_sign(key["d"], P.handshake_sign_payload(cid, hid, cpub, spub))
         now = _now_s()
-        with db() as con:
+        with auth_db() as con:
             con.execute("DELETE FROM apex_handshakes WHERE exp < ?", (now - 60,))
             con.execute(
                 "INSERT INTO apex_handshakes(hid,k,exp,install,cert,last_seq,created) VALUES(?,?,?,'','',0,?)",
                 (hid_hex, P.b64u_encode(k), now + HANDSHAKE_TTL, now),
             )
+        alog("bot", "handshake", actor_type="client", actor_id="hid:" + hid_hex[:12], subject="handshake",
+             outcome="success", details={"hid": hid_hex[:12], "ttl": HANDSHAKE_TTL})
         return jsonify(
             ok=True,
             hid=P.b64u_encode(hid),
@@ -414,60 +482,66 @@ def create_apex_auth_blueprint(db, read_settings, all_switches, decrypt_json, en
 
     @bp.post("/api/v1/public/gate")
     def v1_gate():
+        def gate_deny(error, code, hid_hex="", outcome="denied"):
+            alog("bot", "gate", actor_type="client", actor_id=("hid:" + hid_hex[:12]) if hid_hex else "",
+                 subject=error, outcome=outcome, details={"error": error, "hid": hid_hex[:12], "status": code})
+            return jsonify(ok=False, error=error), code
+
         frame = request.get_data(cache=False)
         if not frame or len(frame) < 52 or len(frame) > MAX_FRAME:
-            return jsonify(ok=False, error="bad_frame"), 400
+            return gate_deny("bad_frame", 400)
         if frame[:4] != P.ENV_REQ_MAGIC:
-            return jsonify(ok=False, error="bad_magic"), 400
+            return gate_deny("bad_magic", 400)
         hid_hex = frame[4:20].hex()
-        with db() as con:
+        with auth_db() as con:
             hs = con.execute("SELECT k FROM apex_handshakes WHERE hid=?", (hid_hex,)).fetchone()
         if not hs:
-            return jsonify(ok=False, error="handshake_expired"), 409
+            return gate_deny("handshake_expired", 409, hid_hex)
         try:
             k = P.b64u_decode(hs["k"])
             opened = P.open_envelope(k, frame, "req", GATE_PATH, P.ENV_REQ_MAGIC)
         except Exception:
             opened = None
         if not opened:
-            return jsonify(ok=False, error="bad_envelope"), 403
+            return gate_deny("bad_envelope", 403, hid_hex)
         _, seq, pt = opened
         try:
             op = json.loads(pt.decode("utf-8"))
             if not isinstance(op, dict):
                 raise ValueError("not object")
         except Exception:
-            return jsonify(ok=False, error="bad_json"), 400
+            return gate_deny("bad_json", 400, hid_hex)
 
         now = _now_s()
-        with db() as con:
-            con.execute("BEGIN IMMEDIATE")
-            hs = con.execute(
+        with auth_db() as acon:
+            acon.execute("BEGIN IMMEDIATE")
+            hs = acon.execute(
                 "SELECT exp FROM apex_handshakes WHERE hid=? AND exp >= ?", (hid_hex, now)
             ).fetchone()
             if not hs:
-                return jsonify(ok=False, error="handshake_expired"), 409
-            cur = con.execute(
+                return gate_deny("handshake_expired", 409, hid_hex)
+            cur = acon.execute(
                 "UPDATE apex_handshakes SET last_seq=? WHERE hid=? AND last_seq < ?",
                 (seq, hid_hex, seq),
             )
             if cur.rowcount != 1:
-                return jsonify(ok=False, error="replay"), 409
+                return gate_deny("replay", 409, hid_hex)
             try:
-                resp = _handle_op(con, op, hid_hex)
+                with db() as con:
+                    resp = _handle_op(con, acon, op, hid_hex)
             except Exception as exc:  # fail closed, never leak details
+                alog("bot", "gate", actor_type="client", actor_id="hid:" + hid_hex[:12], subject="server_error",
+                     outcome="error", details={"error": "server_error", "errorType": type(exc).__name__})
                 resp = {"ok": False, "error": "server_error", "serverTime": _now_ms()}
         body = json.dumps(resp, separators=(",", ":")).encode("utf-8")
         try:
             out = P.seal_envelope(k, bytes.fromhex(hid_hex), seq, "resp", GATE_PATH, body, P.ENV_RESP_MAGIC)
         except Exception:
-            return jsonify(ok=False, error="seal_failed"), 500
+            return gate_deny("seal_failed", 500, hid_hex, outcome="error")
         return Response(out, mimetype="application/octet-stream", headers={"Cache-Control": "no-store"})
 
     return bp
 
 
 def os_environ_signing_key():
-    import os
-
     return os.environ.get("APEX_SIGNING_KEY", "")

@@ -1,5 +1,7 @@
 """AES-256-GCM encryption for sensitive server-side data at rest."""
 import base64
+import hashlib
+import hmac
 import json
 import os
 import secrets
@@ -54,6 +56,11 @@ def decrypt_json(value: str, context: str):
 
 def is_encrypted(value: str) -> bool:
     return str(value).startswith(_PREFIX)
+
+
+def derive_key(context: str) -> bytes:
+    """Derive a purpose-specific 32-byte key from DATA_ENCRYPTION_KEY."""
+    return hmac.new(_key, ("APEX:derive:v1:" + str(context)).encode("utf-8"), hashlib.sha256).digest()
 
 
 _FILE_MAGIC = b"NDXENC1:"

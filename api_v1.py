@@ -1,6 +1,7 @@
 """External Developer REST API (/api/v1/*) and Admin API Key management for NDX PANEL."""
 import hashlib
 import json
+import os
 import secrets
 import time
 import uuid
@@ -9,6 +10,7 @@ from functools import wraps
 from flask import Blueprint, g, jsonify, request
 
 from secure_store import decrypt_json, encrypt_json
+from apex_settings import update_section, maintenance_section
 
 KEY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 VALID_SCOPES = {
@@ -25,6 +27,16 @@ VALID_SCOPES = {
 
 def _now():
     return int(time.time() * 1000)
+
+
+def _public_base_url():
+    configured = os.environ.get("PUBLIC_BASE_URL", "").strip().rstrip("/")
+    if configured:
+        return configured
+    base = request.host_url.rstrip("/")
+    if base.startswith("http://") and "localhost" not in base and "127.0.0.1" not in base:
+        base = "https://" + base[len("http://"):]
+    return base
 
 
 def _hash_token(token: str) -> str:
@@ -48,8 +60,21 @@ def _parse_scopes(raw) -> list[str]:
     return sorted(set(cleaned)) if cleaned else []
 
 
-def create_api_v1_blueprint(db, admin_required, clean_ui_fn):
+def create_api_v1_blueprint(db, admin_required, clean_ui_fn, audit=None):
     bp = Blueprint("api_v1", __name__)
+
+    def alog(category, action, **kw):
+        if audit is not None:
+            audit.record(category, action, **kw)
+
+    def secret_ref(value, length=12):
+        return hashlib.sha256(str(value or "").encode("utf-8")).hexdigest()[:length]
+
+    def mask_key(key):
+        key = str(key or "")
+        if len(key) <= 10:
+            return "key:" + secret_ref(key, 8)
+        return key[:4] + "…" + key[-4:]
 
     with db() as con:
         con.execute("""
@@ -71,6 +96,8 @@ def create_api_v1_blueprint(db, admin_required, clean_ui_fn):
             def wrapper(*args, **kwargs):
                 token = _extract_bearer()
                 if not token:
+                    alog("api_key", "auth_failed", actor_type="api_key", subject="", outcome="denied",
+                         details={"reason": "missing_key", "scope": scope})
                     return jsonify(ok=False, error="Missing API key. Pass X-API-Key or Authorization: Bearer <key>."), 401
                 token_hash = _hash_token(token)
                 with db() as con:
@@ -79,17 +106,25 @@ def create_api_v1_blueprint(db, admin_required, clean_ui_fn):
                         (token_hash,),
                     ).fetchone()
                     if not row:
+                        alog("api_key", "auth_failed", actor_type="api_key", subject="token:" + secret_ref(token, 10),
+                             outcome="denied", details={"reason": "invalid_key", "scope": scope})
                         return jsonify(ok=False, error="Invalid API key."), 401
                     if not row["active"]:
+                        alog("api_key", "auth_failed", actor_type="api_key", actor_id=row["id"], subject=row["name"],
+                             outcome="denied", details={"reason": "revoked_key", "scope": scope})
                         return jsonify(ok=False, error="API key is revoked/disabled."), 403
                     try:
                         scopes = json.loads(row["scopes"])
                     except Exception:
                         scopes = []
                     if "*" not in scopes and scope not in scopes:
+                        alog("api_key", "auth_failed", actor_type="api_key", actor_id=row["id"], subject=row["name"],
+                             outcome="denied", details={"reason": "missing_scope", "requiredScope": scope, "scopes": scopes})
                         return jsonify(ok=False, error=f"API key lacks required scope: {scope}."), 403
                     con.execute("UPDATE api_keys SET last_used_at=? WHERE id=?", (_now(), row["id"]))
                     g.api_key = {"id": row["id"], "name": row["name"], "scopes": scopes}
+                alog("api_key", "used", actor_type="api_key", actor_id=g.api_key["id"], subject=g.api_key["name"],
+                     outcome="success", details={"scope": scope})
                 return fn(*args, **kwargs)
             return wrapper
         return decorator
@@ -138,6 +173,9 @@ def create_api_v1_blueprint(db, admin_required, clean_ui_fn):
                 "INSERT INTO api_keys(id, name, key_prefix, key_hash, scopes, active, created_at, last_used_at) VALUES(?,?,?,?,?,1,?,0)",
                 (key_id, name, prefix, _hash_token(raw_token), json.dumps(scopes), now),
             )
+        # The raw key is deliberately never written to the audit database.
+        alog("api_key", "created", actor_type="admin", actor_id="admin", subject=name,
+             outcome="success", details={"keyId": key_id, "prefix": prefix, "scopes": scopes})
         return jsonify(ok=True, id=key_id, name=name, prefix=prefix, scopes=scopes, apiKey=raw_token, createdAt=now), 201
 
     @bp.patch("/api/admin/api-keys/<key_id>")
@@ -157,15 +195,21 @@ def create_api_v1_blueprint(db, admin_required, clean_ui_fn):
                 "UPDATE api_keys SET name=?, scopes=?, active=? WHERE id=?",
                 (name, json.dumps(scopes), active, key_id),
             )
+        alog("api_key", "updated", actor_type="admin", actor_id="admin", subject=name,
+             outcome="success", details={"keyId": key_id, "active": bool(active), "scopes": scopes,
+                                        "changed": sorted(k for k in ("name", "active", "scopes") if k in p)})
         return jsonify(ok=True)
 
     @bp.delete("/api/admin/api-keys/<key_id>")
     @admin_required
     def admin_delete_api_key(key_id):
         with db() as con:
+            row = con.execute("SELECT id, name, key_prefix FROM api_keys WHERE id=?", (key_id,)).fetchone()
             cur = con.execute("DELETE FROM api_keys WHERE id=?", (key_id,))
             if cur.rowcount == 0:
                 return jsonify(error="API key not found."), 404
+        alog("api_key", "deleted", actor_type="admin", actor_id="admin", subject=row["name"] if row else key_id,
+             outcome="success", details={"keyId": key_id, "prefix": row["key_prefix"] if row else ""})
         return jsonify(ok=True)
 
     # -------------------- Public v1 Endpoints --------------------
@@ -175,7 +219,8 @@ def create_api_v1_blueprint(db, admin_required, clean_ui_fn):
 
     @bp.get("/api/v1/openapi.json")
     def v1_openapi():
-        base_url = request.host_url.rstrip("/")
+        base_url = _public_base_url()
+        secured = [{"ApiKeyHeader": []}, {"BearerAuth": []}]
         spec = {
             "openapi": "3.0.3",
             "info": {
@@ -192,29 +237,73 @@ def create_api_v1_blueprint(db, admin_required, clean_ui_fn):
             },
             "paths": {
                 "/api/v1/health": {"get": {"summary": "Health check", "responses": {"200": {"description": "OK"}}}},
-                "/api/v1/public/verify-key": {"post": {"summary": "Verify a license key (public client endpoint)", "responses": {"200": {"description": "Verification result"}}}},
+                "/api/v1/public/verify-key": {
+                    "post": {
+                        "summary": "Verify a license key (public client endpoint)",
+                        "requestBody": {
+                            "required": True,
+                            "content": {"application/json": {"schema": {
+                                "type": "object",
+                                "required": ["key"],
+                                "properties": {
+                                    "key": {"type": "string", "example": "NDX-XXXX-XXXX"},
+                                    "device_id": {"type": "string", "example": "device-01"},
+                                },
+                            }}},
+                        },
+                        "responses": {"200": {"description": "Verification result"}},
+                    }
+                },
                 "/api/v1/public/config": {"get": {"summary": "Fetch public app configuration", "responses": {"200": {"description": "Config payload"}}}},
-                "/api/v1/stats": {"get": {"summary": "Panel statistics", "security": [{"ApiKeyHeader": []}, {"BearerAuth": []}], "responses": {"200": {"description": "Stats"}}}},
+                "/api/v1/stats": {"get": {"summary": "Panel statistics", "security": secured, "responses": {"200": {"description": "Stats"}}}},
                 "/api/v1/keys": {
-                    "get": {"summary": "List license keys", "security": [{"ApiKeyHeader": []}, {"BearerAuth": []}], "responses": {"200": {"description": "List of keys"}}},
-                    "post": {"summary": "Generate license keys", "security": [{"ApiKeyHeader": []}, {"BearerAuth": []}], "responses": {"201": {"description": "Generated keys"}}},
+                    "get": {"summary": "List license keys", "security": secured, "responses": {"200": {"description": "List of keys"}}},
+                    "post": {
+                        "summary": "Generate license keys",
+                        "security": secured,
+                        "requestBody": {
+                            "required": True,
+                            "content": {"application/json": {"schema": {
+                                "type": "object",
+                                "properties": {
+                                    "prefix": {"type": "string", "example": "APEX"},
+                                    "count": {"type": "integer", "example": 1},
+                                    "days": {"type": "integer", "example": 30},
+                                    "tier": {"type": "string", "example": "paid"},
+                                    "unlimited": {"type": "boolean", "example": True},
+                                    "note": {"type": "string", "example": "API user"},
+                                },
+                            }}},
+                        },
+                        "responses": {"201": {"description": "Generated keys"}},
+                    },
                 },
                 "/api/v1/keys/{key}": {
-                    "get": {"summary": "Get license key details", "security": [{"ApiKeyHeader": []}, {"BearerAuth": []}], "responses": {"200": {"description": "Key details"}}},
-                    "patch": {"summary": "Update license key", "security": [{"ApiKeyHeader": []}, {"BearerAuth": []}], "responses": {"200": {"description": "Updated"}}},
-                    "delete": {"summary": "Delete license key", "security": [{"ApiKeyHeader": []}, {"BearerAuth": []}], "responses": {"200": {"description": "Deleted"}}},
+                    "get": {"summary": "Get license key details", "security": secured, "responses": {"200": {"description": "Key details"}}},
+                    "patch": {"summary": "Update license key", "security": secured, "responses": {"200": {"description": "Updated"}}},
+                    "delete": {"summary": "Delete license key", "security": secured, "responses": {"200": {"description": "Deleted"}}},
                 },
-                "/api/v1/keys/{key}/reset-device": {"post": {"summary": "Reset device binding", "security": [{"ApiKeyHeader": []}, {"BearerAuth": []}], "responses": {"200": {"description": "Reset"}}}},
-                "/api/v1/switches": {"get": {"summary": "List switches", "security": [{"ApiKeyHeader": []}, {"BearerAuth": []}], "responses": {"200": {"description": "Switches"}}}},
+                "/api/v1/keys/{key}/reset-device": {"post": {"summary": "Reset device binding", "security": secured, "responses": {"200": {"description": "Reset"}}}},
+                "/api/v1/switches": {"get": {"summary": "List switches", "security": secured, "responses": {"200": {"description": "Switches"}}}},
                 "/api/v1/switches/{switch_id}": {
-                    "put": {"summary": "Create or replace switch", "security": [{"ApiKeyHeader": []}, {"BearerAuth": []}], "responses": {"200": {"description": "Saved"}}},
-                    "patch": {"summary": "Update switch", "security": [{"ApiKeyHeader": []}, {"BearerAuth": []}], "responses": {"200": {"description": "Updated"}}},
-                    "delete": {"summary": "Delete switch", "security": [{"ApiKeyHeader": []}, {"BearerAuth": []}], "responses": {"200": {"description": "Deleted"}}},
+                    "put": {"summary": "Create or replace switch", "security": secured, "responses": {"200": {"description": "Saved"}}},
+                    "patch": {"summary": "Update switch", "security": secured, "responses": {"200": {"description": "Updated"}}},
+                    "delete": {"summary": "Delete switch", "security": secured, "responses": {"200": {"description": "Deleted"}}},
                 },
-                "/api/v1/settings": {"get": {"summary": "Get all settings", "security": [{"ApiKeyHeader": []}, {"BearerAuth": []}], "responses": {"200": {"description": "Settings"}}}},
-                "/api/v1/settings/{name}": {"put": {"summary": "Update settings section", "security": [{"ApiKeyHeader": []}, {"BearerAuth": []}], "responses": {"200": {"description": "Saved"}}}},
-                "/api/v1/resellers": {"get": {"summary": "List resellers", "security": [{"ApiKeyHeader": []}, {"BearerAuth": []}], "responses": {"200": {"description": "Resellers"}}}},
-                "/api/v1/resellers/{reseller_id}/credits": {"post": {"summary": "Adjust reseller credits", "security": [{"ApiKeyHeader": []}, {"BearerAuth": []}], "responses": {"200": {"description": "Updated balance"}}}},
+                "/api/v1/settings": {"get": {"summary": "Get all settings", "security": secured, "responses": {"200": {"description": "Settings"}}}},
+                "/api/v1/settings/{name}": {
+                    "put": {
+                        "summary": "Update settings section",
+                        "security": secured,
+                        "parameters": [{
+                            "name": "name", "in": "path", "required": True,
+                            "schema": {"type": "string", "enum": ["global", "update", "brand", "overlay", "ui", "maintenance"]},
+                        }],
+                        "responses": {"200": {"description": "Saved"}},
+                    }
+                },
+                "/api/v1/resellers": {"get": {"summary": "List resellers", "security": secured, "responses": {"200": {"description": "Resellers"}}}},
+                "/api/v1/resellers/{reseller_id}/credits": {"post": {"summary": "Adjust reseller credits", "security": secured, "responses": {"200": {"description": "Updated balance"}}}},
             },
         }
         return jsonify(spec)
@@ -224,28 +313,41 @@ def create_api_v1_blueprint(db, admin_required, clean_ui_fn):
         p = request.get_json(silent=True) or {}
         key = str(p.get("key", "")).strip().upper()
         device = "".join(c for c in str(p.get("device_id", "")).lower() if c.isalnum() or c in "_-")
+
+        def botlog(status, message=""):
+            alog("bot", "verify_key", actor_type="client", subject=mask_key(key), outcome="success" if status == "active" else "denied",
+                 details={"status": status, "message": message, "keyRef": secret_ref(key, 12),
+                          "deviceRef": secret_ref(device, 12) if device else ""})
+
         if not key:
+            botlog("invalid_request", "Key is required.")
             return jsonify(valid=False, status="invalid_request", message="Key is required."), 400
         with db() as con:
             con.execute("BEGIN IMMEDIATE")
             row = con.execute("SELECT data FROM licenses WHERE key=?", (key,)).fetchone()
             if not row:
+                botlog("not_found", "Invalid key.")
                 return jsonify(valid=False, status="not_found", message="Invalid key."), 404
             d = decrypt_json(row["data"], f"license:{key}")
             now = _now()
             if not d.get("active", False):
+                botlog("disabled", "Key disabled.")
                 return jsonify(valid=False, status="disabled", message="Key disabled.")
             if d.get("expiresAt") and now >= int(d["expiresAt"]):
+                botlog("expired", "Key expired.")
                 return jsonify(valid=False, status="expired", message="Key expired.")
             if d.get("unlimited") is False:
                 allowed = [x.strip().lower() for x in str(d.get("deviceId", "")).split(",") if x.strip()]
                 if not device:
+                    botlog("device_mismatch", "Device ID required.")
                     return jsonify(valid=False, status="device_mismatch", message="Device ID required.")
                 if not allowed:
                     d["deviceId"] = device
                     con.execute("UPDATE licenses SET data=? WHERE key=?", (encrypt_json(d, f"license:{key}"), key))
                 elif device not in allowed:
+                    botlog("device_mismatch", "Device not authorized.")
                     return jsonify(valid=False, status="device_mismatch", message="Device not authorized.")
+            botlog("active")
             return jsonify(
                 valid=True,
                 status="active",
@@ -265,7 +367,8 @@ def create_api_v1_blueprint(db, admin_required, clean_ui_fn):
             "NDX_CONFIG": {
                 "global": settings.get("global", {}),
                 "switches": switches,
-                "update": settings.get("update", {}),
+                "update": update_section(settings.get("update")),
+                "maintenance": maintenance_section(settings.get("maintenance")),
                 "brand": settings.get("brand", {}),
                 "overlay": settings.get("overlay", {}),
                 "ui": settings.get("ui", {}),
@@ -394,6 +497,9 @@ def create_api_v1_blueprint(db, admin_required, clean_ui_fn):
                     (key, encrypt_json(data, f"license:{key}"), now),
                 )
                 made.append(key)
+        alog("api_key", "keys_generated", actor_type="api_key", actor_id=g.api_key["id"], subject=g.api_key["name"],
+             outcome="success", details={"count": len(made), "tier": "paid" if p.get("tier") == "paid" else "free",
+                                        "days": days, "unlimited": unlimited, "firstRef": secret_ref(made[0]) if made else ""})
         return jsonify(ok=True, keys=made, count=len(made)), 201
 
     @bp.patch("/api/v1/keys/<key>")
@@ -424,6 +530,8 @@ def create_api_v1_blueprint(db, admin_required, clean_ui_fn):
             if d.get("tier") not in ("free", "paid"):
                 d["tier"] = "free"
             con.execute("UPDATE licenses SET data=? WHERE key=?", (encrypt_json(d, f"license:{norm}"), norm))
+        alog("api_key", "license_updated", actor_type="api_key", actor_id=g.api_key["id"], subject=g.api_key["name"],
+             outcome="success", details={"keyRef": secret_ref(norm), "fields": sorted(p.keys())})
         return jsonify(ok=True, key=norm, data=d)
 
     @bp.post("/api/v1/keys/<key>/reset-device")
@@ -440,6 +548,8 @@ def create_api_v1_blueprint(db, admin_required, clean_ui_fn):
                 return jsonify(ok=False, error="This key is not device-locked."), 400
             d["deviceId"] = ""
             con.execute("UPDATE licenses SET data=? WHERE key=?", (encrypt_json(d, f"license:{norm}"), norm))
+        alog("api_key", "device_reset", actor_type="api_key", actor_id=g.api_key["id"], subject=g.api_key["name"],
+             outcome="success", details={"keyRef": secret_ref(norm)})
         return jsonify(ok=True, key=norm, message="Device binding reset.")
 
     @bp.delete("/api/v1/keys/<key>")
@@ -450,6 +560,8 @@ def create_api_v1_blueprint(db, admin_required, clean_ui_fn):
             cur = con.execute("DELETE FROM licenses WHERE key=?", (norm,))
             if cur.rowcount == 0:
                 return jsonify(ok=False, error="Key not found."), 404
+        alog("api_key", "license_deleted", actor_type="api_key", actor_id=g.api_key["id"], subject=g.api_key["name"],
+             outcome="success", details={"keyRef": secret_ref(norm)})
         return jsonify(ok=True, key=norm)
 
     # -------------------- Switches --------------------
@@ -471,6 +583,8 @@ def create_api_v1_blueprint(db, admin_required, clean_ui_fn):
                 "INSERT INTO switches(id,data) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
                 (switch_id, encrypt_json(data, f"switch:{switch_id}")),
             )
+        alog("api_key", "switch_saved", actor_type="api_key", actor_id=g.api_key["id"], subject=g.api_key["name"],
+             outcome="success", details={"switchId": switch_id})
         return jsonify(ok=True, id=switch_id)
 
     @bp.patch("/api/v1/switches/<switch_id>")
@@ -485,6 +599,8 @@ def create_api_v1_blueprint(db, admin_required, clean_ui_fn):
             data["requiredTier"] = "paid" if data.get("requiredTier") == "paid" else "free"
             data["access"] = "PAID ONLY" if data["requiredTier"] == "paid" else "FREE + PAID"
             con.execute("UPDATE switches SET data=? WHERE id=?", (encrypt_json(data, f"switch:{switch_id}"), switch_id))
+        alog("api_key", "switch_updated", actor_type="api_key", actor_id=g.api_key["id"], subject=g.api_key["name"],
+             outcome="success", details={"switchId": switch_id})
         return jsonify(ok=True, id=switch_id, data=data)
 
     @bp.delete("/api/v1/switches/<switch_id>")
@@ -494,6 +610,8 @@ def create_api_v1_blueprint(db, admin_required, clean_ui_fn):
             cur = con.execute("DELETE FROM switches WHERE id=?", (switch_id,))
             if cur.rowcount == 0:
                 return jsonify(ok=False, error="Switch not found."), 404
+        alog("api_key", "switch_deleted", actor_type="api_key", actor_id=g.api_key["id"], subject=g.api_key["name"],
+             outcome="success", details={"switchId": switch_id})
         return jsonify(ok=True, id=switch_id)
 
     # -------------------- Settings --------------------
@@ -502,18 +620,24 @@ def create_api_v1_blueprint(db, admin_required, clean_ui_fn):
     def v1_get_settings():
         with db() as con:
             settings = {r["name"]: decrypt_json(r["data"], f"setting:{r['name']}") for r in con.execute("SELECT name,data FROM settings")}
+        settings["update"] = update_section(settings.get("update"))
+        settings["maintenance"] = maintenance_section(settings.get("maintenance"))
         return jsonify(ok=True, settings=settings)
 
     @bp.put("/api/v1/settings/<name>")
     @require_api_key("config:write")
     def v1_put_setting(name):
-        if name not in {"global", "update", "brand", "overlay", "ui"}:
+        if name not in {"global", "update", "brand", "overlay", "ui", "maintenance"}:
             return jsonify(ok=False, error="Unknown settings section."), 404
         data = request.get_json(silent=True) or {}
         if name == "ui":
             data = clean_ui_fn(data)
             if data is None:
                 return jsonify(ok=False, error="UI settings are too large or invalid."), 413
+        if name == "update":
+            data = update_section(data)
+        if name == "maintenance":
+            data = maintenance_section(data)
         if name == "brand" and len(str(data.get("logo", ""))) > 2_000_000:
             return jsonify(ok=False, error="Logo is too large."), 413
         with db() as con:
@@ -521,6 +645,8 @@ def create_api_v1_blueprint(db, admin_required, clean_ui_fn):
                 "INSERT INTO settings(name,data) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET data=excluded.data",
                 (name, encrypt_json(data, f"setting:{name}")),
             )
+        alog("api_key", "setting_updated", actor_type="api_key", actor_id=g.api_key["id"], subject=g.api_key["name"],
+             outcome="success", details={"section": name})
         return jsonify(ok=True, section=name)
 
     # -------------------- Resellers --------------------
@@ -566,8 +692,10 @@ def create_api_v1_blueprint(db, admin_required, clean_ui_fn):
             con.execute("UPDATE resellers SET credits=? WHERE id=?", (new_bal, reseller_id))
             con.execute(
                 "INSERT INTO reseller_ledger(reseller_id, delta, balance, reason, created_at) VALUES(?,?,?,?,?)",
-                (reseller_id, delta, new_bal, reason, _now()),
+                (reseller_id, delta, new_bal, encrypt_json(reason, f"ledger:{reseller_id}"), _now()),
             )
+        alog("reseller", "api_credits_adjusted", actor_type="api_key", actor_id=g.api_key["id"], subject=g.api_key["name"],
+             outcome="success", details={"resellerId": reseller_id, "delta": delta, "balance": new_bal, "reason": reason})
         return jsonify(ok=True, id=reseller_id, credits=new_bal)
 
     return bp

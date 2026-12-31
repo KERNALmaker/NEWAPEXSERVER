@@ -4,10 +4,13 @@ from pathlib import Path
 from functools import wraps
 from flask import Flask, request, jsonify, session, render_template, send_file, abort, Response
 from werkzeug.utils import secure_filename
-from secure_store import encrypt_file, decrypt_file, encrypt_json, decrypt_json, is_encrypted, is_encrypted_file
+from secure_store import encrypt_file, decrypt_file, encrypt_json, decrypt_json, is_encrypted, is_encrypted_file, derive_key
+import apex_db
+from apex_audit import create_audit_log
 from reseller import create_reseller_blueprint
 from api_v1 import create_api_v1_blueprint
 from apex_auth import create_apex_auth_blueprint
+from apex_settings import update_section, maintenance_section
 
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = Path(os.environ.get("DATA_DIR", str(BASE_DIR / "data"))).resolve()
@@ -23,6 +26,12 @@ REMOTE_MAIN_MAX = 1024 * 1024
 _NEW_DB = DATA_DIR / "ndx_panel.sqlite3"
 _OLD_DB = DATA_DIR / "project_yt.sqlite3"
 DB_PATH = _OLD_DB if (_OLD_DB.exists() and not _NEW_DB.exists()) else _NEW_DB
+AUTH_DB_PATH = DATA_DIR / "apex_auth.sqlite3"  # separate DB: existing panel DB schema/data stays untouched
+AUDIT_DB_PATH = DATA_DIR / "apex_audit.sqlite3"  # dedicated encrypted, tamper-evident activity log
+BACKUP_DIR = DATA_DIR / "backups"
+
+for _db_file in (DB_PATH, AUTH_DB_PATH, AUDIT_DB_PATH):
+    apex_db.configure(_db_file)
 
 app = Flask(__name__)
 app.config.update(
@@ -40,9 +49,13 @@ if not app.secret_key:
     raise RuntimeError("Set FLASK_SECRET_KEY in Railway Variables before starting.")
 
 def db():
-    con = sqlite3.connect(DB_PATH, timeout=20)
-    con.row_factory = sqlite3.Row
-    return con
+    return apex_db.connect(DB_PATH)
+
+def auth_db():
+    return apex_db.connect(AUTH_DB_PATH)
+
+def audit_db():
+    return apex_db.connect(AUDIT_DB_PATH)
 
 def init_db():
     with db() as con:
@@ -100,6 +113,11 @@ with db() as con:
             else:
                 path.write_bytes(encrypt_file(blob, f"file:{row['id']}"))
 
+AUDIT = create_audit_log(audit_db, encrypt_json, decrypt_json, derive_key("audit-hmac-v1"))
+
+def alog(category, action, **kw):
+    return AUDIT.record(category, action, **kw)
+
 def admin_required(fn):
     @wraps(fn)
     def wrapper(*args, **kwargs):
@@ -122,9 +140,19 @@ def save_setting(name, data):
         con.execute("INSERT INTO settings(name,data) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET data=excluded.data",
                     (name, encrypt_json(data, f"setting:{name}")))
 
-app.register_blueprint(create_reseller_blueprint(db, admin_required))
-app.register_blueprint(create_api_v1_blueprint(db, admin_required, lambda d: clean_ui(d)))
-app.register_blueprint(create_apex_auth_blueprint(db, read_settings, all_switches, decrypt_json, encrypt_json))
+app.register_blueprint(create_reseller_blueprint(db, admin_required, AUDIT))
+app.register_blueprint(create_api_v1_blueprint(db, admin_required, lambda d: clean_ui(d), AUDIT))
+app.register_blueprint(create_apex_auth_blueprint(db, read_settings, all_switches, decrypt_json, encrypt_json, auth_db=auth_db, audit=AUDIT))
+
+def startup_db_guard():
+    for path in (DB_PATH, AUTH_DB_PATH, AUDIT_DB_PATH):
+        apex_db.verify_integrity(path)
+        try:
+            apex_db.backup_database(path, BACKUP_DIR, keep=8)
+        except Exception as exc:
+            print(f"[db] backup failed for {Path(path).name}: {exc}", file=sys.stderr)
+
+startup_db_guard()
 
 @app.get("/")
 def home():
@@ -157,8 +185,11 @@ def admin_state():
             files.append({"id":r["id"], "name":r["original_name"], "size":r["size"],
                           "size_label":f'{r["size"]/1024:.1f} KB', "created_at":r["created_at"],
                           "url":f'/files/{r["id"]}'})
+        settings = read_settings(con)
+        settings["update"] = update_section(settings.get("update"))
+        settings["maintenance"] = maintenance_section(settings.get("maintenance"))
         return jsonify(keys=all_licenses(con), switches=all_switches(con),
-                       settings=read_settings(con), files=files)
+                       settings=settings, files=files)
 
 @app.post("/api/keys/generate")
 @admin_required
@@ -278,11 +309,13 @@ def clean_ui(d):
 @app.put("/api/settings/<name>")
 @admin_required
 def put_setting(name):
-    if name not in {"global","update","brand","overlay","ui"}:return jsonify(error="Unknown settings section."),404
+    if name not in {"global","update","brand","overlay","ui","maintenance"}:return jsonify(error="Unknown settings section."),404
     data=request.get_json(silent=True) or {}
     if name=="ui":
         data=clean_ui(data)
         if data is None:return jsonify(error="UI settings are too large or invalid."),413
+    if name=="update":data=update_section(data)
+    if name=="maintenance":data=maintenance_section(data)
     if name=="brand" and len(str(data.get("logo","")))>2_000_000:return jsonify(error="Logo is too large."),413
     save_setting(name,data)
     return jsonify(ok=True)
@@ -458,7 +491,9 @@ def public_config():
     with db() as con:
         settings=read_settings(con); switches=all_switches(con)
     return jsonify({"FIXA_CONFIG":{"global":settings.get("global",{}),"switches":switches,
-                                   "update":settings.get("update",{}),"brand":settings.get("brand",{}),
+                                   "update":update_section(settings.get("update")),
+                                   "maintenance":maintenance_section(settings.get("maintenance")),
+                                   "brand":settings.get("brand",{}),
                                    "overlay":settings.get("overlay",{}),"ui":settings.get("ui",{}),
                                    "remote":settings.get("remote",{})}})
 

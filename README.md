@@ -2,6 +2,35 @@
 
 This package adds AES-256-GCM encryption at rest to the Railway admin backend and Android Keystore-backed encryption for the optional saved license key on the device.
 
+## Live deployment
+
+- **Base URL:** `https://apexserver404.up.railway.app`
+- **OpenAPI:** `https://apexserver404.up.railway.app/api/v1/openapi.json`
+- **Health check:** `GET https://apexserver404.up.railway.app/api/v1/health`
+
+Public client endpoints:
+
+- `GET /api/v1/health`
+- `POST /api/v1/public/verify-key` with JSON body `{"key":"NDX-...","device_id":"..."}`
+- `GET /api/v1/public/config`
+
+Protected endpoints (`X-API-Key` or `Authorization: Bearer`):
+
+- `GET /api/v1/stats`
+- `GET` / `POST /api/v1/keys`, `GET` / `PATCH` / `DELETE /api/v1/keys/<key>`, `POST /api/v1/keys/<key>/reset-device`
+- `GET /api/v1/switches`, `PUT` / `PATCH` / `DELETE /api/v1/switches/<switch_id>`
+- `GET /api/v1/settings`, `PUT /api/v1/settings/<global|update|brand|overlay|ui>`
+- `GET /api/v1/resellers`, `POST /api/v1/resellers/<id>/credits`
+
+Example key creation:
+
+```bash
+curl -X POST "https://apexserver404.up.railway.app/api/v1/keys" \
+  -H "X-API-Key: YOUR_APEX_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"prefix":"APEX","count":1,"days":30,"tier":"paid","unlimited":true,"note":"API user"}'
+```
+
 > **New here?** See [`DEPLOY.md`](DEPLOY.md) for a step-by-step guide to running the panel locally, deploying it to Railway, and pointing the Android app at it.
 
 ## 1. Railway deployment / required variables
@@ -32,7 +61,7 @@ python -c "import secrets; print(secrets.token_urlsafe(48))"
 
 ## 2. What is encrypted
 
-- License records, switch settings, app settings and branding/update configuration: AES-256-GCM before SQLite storage.
+- License records, switch settings, app settings, branding/update/maintenance configuration: AES-256-GCM before SQLite storage.
 - Uploaded files: AES-256-GCM on disk; decrypted only when served to the client.
 - Existing plaintext JSON rows and old uploaded files are migrated to encrypted form at server startup.
 - The optional remembered license key in the Android app is encrypted using an AES key generated and held by Android Keystore. The key itself is not written to Lua source or SharedPreferences.
@@ -69,7 +98,7 @@ The admin and reseller front-ends were rebuilt from scratch on top of the unchan
 - **Overview dashboard** (new, admin): live KPI tiles (licenses, paid keys, resellers, credits, switches, files, API keys, app update), license-health donut, recent keys, live app-code status, quick actions and system health.
 - **Navigation**: grouped sidebar (Workspace / Experience / System) with live counters, sticky top bar with section title, server-status pill and refresh, plus an off-canvas drawer on phones.
 - **License keys**: ticket-style cards with progress ring, status/binding metadata and inline actions; summary filters double as status tabs; generator with live preview of key, plan, expiry and binding.
-- **Everything else preserved**: resellers, credit ledger, plan prices, switches, app update, brand/overlay, UI & text editor, files/live Lua and developer API tabs keep their features and API calls.
+- **Everything else preserved**: resellers, credit ledger, plan prices, switches, app update/maintenance, brand/overlay, UI & text editor, files/live Lua and developer API tabs keep their features and API calls.
 - **Reseller portal** (`templates/reseller.html`): same design language with a teal identity, credit balance hero, plan picker with running total, key cards, ledger timeline and password change.
 - Pages are responsive down to small phones, respect `prefers-reduced-motion`, and use only local JS/CSS plus optional Google Fonts (graceful fallbacks offline).
 
@@ -88,14 +117,14 @@ The admin and reseller front-ends were rebuilt from scratch on top of the unchan
 
 - Admin → **UI & text**: edit every app text (login screen, floating panel, info card), the floating panel colours, panel width and visible rows, and add your own **extra text or link buttons** (Telegram etc.) to the floating panel (top / bottom / one tab / every tab, with align, size, colour, order).
 - Empty field = the app's built-in default text. **Reset all to default** removes every change.
-- Saved as the `ui` settings section (encrypted like the others) and served in `/api/public/config`. No new Railway variables are needed.
+- Saved as the `ui` settings section (encrypted like the others) and served in `/api/v1/public/config`. No new Railway variables are needed.
 - The app (`uiconf.lua`) checks it with the brand poll (~10 s): the floating panel is rebuilt live; the login screen shows new texts from the next app launch.
 
 ## 9. Live floating.lua (admin-uploaded app panel code)
 
 - Admin → **Files & live code** → **Live floating.lua**: choose your `floating.lua` and press **Upload and push live**. Apps replace their panel code within ~10 seconds and rebuild the floating panel by themselves; no new APK is needed.
 - **Revert to built-in** removes the uploaded file; apps go back to the `floating.lua` that is inside the APK.
-- Stored encrypted at rest (AES-256-GCM, like the other uploads). The app downloads it from `/api/public/remote/floating` and only accepts it when its SHA-256 matches the value in `/api/public/config` → `remote.floating`.
+- Stored encrypted at rest (AES-256-GCM, like the other uploads). The app downloads it from `/api/public/remote/floating` and only accepts it when its SHA-256 matches the value in `/api/v1/public/config` → `remote.floating`.
 - The app keeps the built-in `floating.lua` as a fallback: a download that is corrupted, has a Lua syntax error, or fails when the panel is created is ignored.
 - The uploaded file must be plain UTF-8 Lua source (max 400 KB) that defines `Floating.new` and ends with `return Floating`. It can `require` only modules that already exist in the APK (`license`, `snow`, `hud`, `bg`, `prefs`, `haptic`, `speak`, `logo`, `brand`, `uiconf`).
 - **Security:** whoever has `ADMIN_KEY` can run code inside every user's app through this feature. Keep the key private and use a long one.
@@ -104,7 +133,7 @@ The admin and reseller front-ends were rebuilt from scratch on top of the unchan
 
 
 ## Admin-managed main.lua
-The Files tab now has a separate **Main.lua** uploader. It accepts the full app UTF-8 Lua source (typically `main_builtin.lua`, not the bootstrap entrypoint) up to 1 MB, stores it encrypted at rest, and publishes SHA-256 metadata through `/api/public/config` (`remote.main`). The public download endpoint is `/api/public/remote/main`. Supported app builds stage the update and activate it on the next launch; they do not replace the running screen. Use **Revert to bundled main.lua** to clear the remote release. A bootstrap-enabled APK must be installed once before this feature is available on devices.
+The Files tab now has a separate **Main.lua** uploader. It accepts the full app UTF-8 Lua source (typically `main_builtin.lua`, not the bootstrap entrypoint) up to 1 MB, stores it encrypted at rest, and publishes SHA-256 metadata through `/api/v1/public/config` (`remote.main`). The public download endpoint is `/api/public/remote/main`. Supported app builds stage the update and activate it on the next launch; they do not replace the running screen. Use **Revert to bundled main.lua** to clear the remote release. A bootstrap-enabled APK must be installed once before this feature is available on devices.
 
 
 ## 10. NDX PANEL Developer REST API (`/api/v1/*`)
@@ -121,5 +150,24 @@ The Files tab now has a separate **Main.lua** uploader. It accepts the full app 
 - **Protected endpoints (by scope):**
   - `keys:read` / `keys:write`: `GET /api/v1/stats`, `GET/POST /api/v1/keys`, `GET/PATCH/DELETE /api/v1/keys/<key>`, `POST /api/v1/keys/<key>/reset-device`
   - `switches:read` / `switches:write`: `GET /api/v1/switches`, `PUT/PATCH/DELETE /api/v1/switches/<switch_id>`
-  - `config:read` / `config:write`: `GET /api/v1/settings`, `PUT /api/v1/settings/<section>`
+  - `config:read` / `config:write`: `GET /api/v1/settings`, `PUT /api/v1/settings/<global|update|brand|overlay|ui>`
   - `resellers:read` / `resellers:write`: `GET /api/v1/resellers`, `POST /api/v1/resellers/<reseller_id>/credits`
+
+## 11. APEX v2 encrypted client protocol
+
+New APK builds use a pinned, end-to-end encrypted transport instead of the legacy public endpoints for authentication, heartbeat and switch grants:
+
+- `POST /api/v1/public/handshake` — P-256 ECDH key exchange; the server returns an ephemeral public key and an ECDSA signature over `APEX-HS1 || hid || cid || cpub || spub` with the server signing key (`apex_signing_key.json`, or the `APEX_SIGNING_KEY` Railway variable containing the same JSON).
+- `POST /api/v1/public/gate` — AES-256-GCM `AXQ1`/`AXS1` envelopes. Operations: `verify`, `heartbeat`, `config`, `logo`, `grant`.
+- `verify` validates the existing `licenses` table and issues a 5-minute signed session token (`S`). `heartbeat` renews it. `grant` validates tier/switch rules and returns a 15-second signed feature token (`G`) plus the built-in memory patch descriptors (`aim_awm`, `fast_switch`, `fast_reload`).
+- Replay protection: each handshake has a strictly increasing sequence number stored in SQLite; stale handshakes, duplicate sequences and invalid envelopes fail closed.
+
+### Existing database safety
+
+- Auth handshakes/sessions are stored in a **separate** `apex_auth.sqlite3` file under `DATA_DIR`, and all SQLite data (panel, auth, and audit) must live on the Railway volume (`DATA_DIR=/data`).
+- The existing panel database (`ndx_panel.sqlite3` / `project_yt.sqlite3`) schema and records are not altered by the auth service; it is only read for license/switch/settings checks (plus the existing device-binding update when a device-locked key is verified).
+- Keep `DATA_DIR=/data` and the existing `DATA_ENCRYPTION_KEY` unchanged. Existing endpoints continue to work unchanged.
+
+### Signing key
+
+`apex_signing_key.json` is server-only and must match the public key pinned in the APK. Never ship it in the Android app. Treat the repository as private; to move the key out of git later, set `APEX_SIGNING_KEY` in Railway Variables to the full JSON value.

@@ -145,8 +145,9 @@ function renderOverview() {
   set("#ovFilesSize", (sum(files, f => f.size) / 1048576).toFixed(1) + " MB stored");
   set("#ovApi", apiKeys.length);
   set("#ovApiActive", apiKeys.filter(k => k.active).length);
-  set("#ovUpdate", update.enabled ? "Live" : "Off");
-  set("#ovUpdateSub", update.enabled ? `v${update.versionName || update.versionCode || "—"} · code ${update.versionCode ?? 0}` : "no update pushed");
+  const maintenance = settings.maintenance || {};
+  set("#ovUpdate", maintenance.enabled ? "Maintenance" : (update.enabled ? "Live" : "Off"));
+  set("#ovUpdateSub", maintenance.enabled ? "maintenance mode active" : (update.enabled ? `v${update.versionName || update.versionCode || "—"} · code ${update.versionCode ?? 0}` : "no update pushed"));
 
   const donut = $("#ovDonut");
   if (donut) {
@@ -506,11 +507,15 @@ $("#sList").addEventListener("click", async e => {
 /* --------------------------------------------------------------- settings */
 let brandCur = { name: "", logo: "" }, brandNewLogo = null;
 function fillSettings() {
-  const s = state.settings || {}, u = s.update || {}, b = s.brand || {}, o = s.overlay || {}, g = s.global || {};
+  const s = state.settings || {}, u = s.update || {}, m = s.maintenance || {}, b = s.brand || {}, o = s.overlay || {}, g = s.global || {};
   $("#uEnabled").checked = !!u.enabled; $("#uForce").checked = !!u.force;
   $("#uCode").value = u.versionCode ?? 2; $("#uName").value = u.versionName || "";
   $("#uTitle").value = u.title || ""; $("#uMsg").value = u.message || "";
   $("#uBtn").value = u.buttonText || ""; $("#uUrl").value = u.url || "";
+  $("#mEnabled").checked = !!m.enabled;
+  $("#mTitle").value = m.title || ""; $("#mMsg").value = m.message || "";
+  $("#mEnds").value = m.endsAt || "";
+  if ($("#mBadge")) { $("#mBadge").textContent = m.enabled ? "Live" : "Off"; $("#mBadge").className = "chip " + (m.enabled ? "on" : "off"); }
   $("#gPath").value = g.destPath || "";
   $("#bName").value = b.name || ""; $("#bPin").checked = !!b.pin;
   brandCur = { name: b.name || "", logo: b.logo || "" };
@@ -523,6 +528,7 @@ function fillSettings() {
   $("#oBold").checked = o.bold !== false;
   ovPrev();
   updatePreview();
+  maintenancePreview();
   syncSwitchToggles();
 }
 function syncSwitchToggles() {
@@ -573,6 +579,34 @@ function saveUpdate(off) {
 $("#uSave").onclick = () => saveUpdate(false);
 $("#uOff").onclick = () => saveUpdate(true);
 $("#uEnabled").addEventListener("change", syncSwitchToggles);
+
+function maintenancePreview() {
+  const title = $("#mTitle").value.trim() || "MAINTENANCE";
+  const msg = $("#mMsg").value.trim() || "We are performing scheduled maintenance. Please try again shortly.";
+  const ends = $("#mEnds").value.trim();
+  if ($("#mPreviewTitle")) $("#mPreviewTitle").textContent = title;
+  if ($("#mPreviewMsg")) $("#mPreviewMsg").textContent = ends ? `${msg}\n${ends}` : msg;
+}
+["#mTitle", "#mMsg", "#mEnds"].forEach(s => $(s).addEventListener("input", maintenancePreview));
+function saveMaintenance(off) {
+  if (off) $("#mEnabled").checked = false;
+  syncSwitchToggles();
+  return saveSetting("maintenance", {
+    enabled: $("#mEnabled").checked,
+    title: $("#mTitle").value.trim() || "MAINTENANCE",
+    message: $("#mMsg").value.trim() || "We are performing scheduled maintenance. Please try again shortly.",
+    endsAt: $("#mEnds").value.trim()
+  }, $("#mMsgOut")).then(ok => {
+    if (ok && $("#mBadge")) {
+      $("#mBadge").textContent = $("#mEnabled").checked ? "Live" : "Off";
+      $("#mBadge").className = "chip " + ($("#mEnabled").checked ? "on" : "off");
+    }
+    if (ok) toast(off ? "Maintenance mode turned off." : "Maintenance mode updated.");
+  });
+}
+$("#mSave").onclick = () => saveMaintenance(false);
+$("#mOff").onclick = () => saveMaintenance(true);
+$("#mEnabled").addEventListener("change", syncSwitchToggles);
 
 function setPrev(url) {
   const el = $("#bPrev");

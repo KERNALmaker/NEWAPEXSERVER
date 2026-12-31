@@ -2,6 +2,7 @@
 
 Resellers spend credits to create license keys. They only ever see their own keys.
 """
+import hashlib
 import re
 import secrets
 import sqlite3
@@ -52,9 +53,20 @@ def _clean_device(value):
     return "".join(c for c in str(value).strip().lower() if c.isalnum() or c in "_-")[:64]
 
 
-def create_reseller_blueprint(db, admin_required):
+def create_reseller_blueprint(db, admin_required, audit=None):
     bp = Blueprint("reseller", __name__)
     dummy_hash = generate_password_hash(secrets.token_hex(16))
+
+    def alog(category, action, **kw):
+        if audit is not None:
+            audit.record(category, action, **kw)
+
+    def key_ref(key):
+        return hashlib.sha256(str(key).encode("utf-8")).hexdigest()[:12]
+
+    def hide_key(key):
+        key = str(key or "")
+        return (key[:4] + "…" + key[-4:]) if len(key) > 10 else key_ref(key)
 
     @contextmanager
     def tx(write=False):
@@ -85,6 +97,15 @@ def create_reseller_blueprint(db, admin_required):
         CREATE TABLE IF NOT EXISTS login_failures (bucket TEXT NOT NULL, at INTEGER NOT NULL);
         """)
 
+    # Encrypt legacy ledger reasons that used to store plaintext license keys.
+    with tx(write=True) as con:
+        for row in con.execute("SELECT id,reseller_id,reason FROM reseller_ledger").fetchall():
+            if not str(row["reason"]).startswith("enc:v1:"):
+                con.execute(
+                    "UPDATE reseller_ledger SET reason=? WHERE id=?",
+                    (encrypt_json(str(row["reason"])[:160], f"ledger:{row['reseller_id']}"), row["id"]),
+                )
+
     def read_plans(con):
         row = con.execute("SELECT data FROM settings WHERE name='reseller_plans'").fetchone()
         if not row:
@@ -94,7 +115,7 @@ def create_reseller_blueprint(db, admin_required):
     def log_credit(con, reseller_id, delta, reason):
         balance = con.execute("SELECT credits FROM resellers WHERE id=?", (reseller_id,)).fetchone()["credits"]
         con.execute("INSERT INTO reseller_ledger(reseller_id,delta,balance,reason,created_at) VALUES(?,?,?,?,?)",
-                    (reseller_id, delta, balance, reason[:160], _now()))
+                    (reseller_id, delta, balance, encrypt_json(str(reason)[:160], f"ledger:{reseller_id}"), _now()))
         return balance
 
     def keys_of(con, reseller_id):
@@ -108,7 +129,17 @@ def create_reseller_blueprint(db, admin_required):
     def ledger_of(con, reseller_id):
         rows = con.execute("SELECT delta,balance,reason,created_at FROM reseller_ledger "
                            "WHERE reseller_id=? ORDER BY id DESC LIMIT 100", (reseller_id,))
-        return [dict(r) for r in rows]
+        items = []
+        for r in rows:
+            item = dict(r)
+            reason = item.get("reason") or ""
+            if str(reason).startswith("enc:v1:"):
+                try:
+                    item["reason"] = decrypt_json(reason, f"ledger:{reseller_id}")
+                except Exception:
+                    item["reason"] = "[unreadable ledger entry]"
+            items.append(item)
+        return items
 
     def public_profile(row):
         return {"id": row["id"], "username": row["username"], "credits": row["credits"],
@@ -147,6 +178,8 @@ def create_reseller_blueprint(db, admin_required):
             con.execute("DELETE FROM login_failures WHERE at<?", (cutoff,))
             failures = con.execute("SELECT COUNT(*) FROM login_failures WHERE bucket=?", (username,)).fetchone()[0]
             if failures >= LOGIN_LIMIT:
+                alog("reseller", "login", actor_type="reseller", actor_id=username, subject=username,
+                     outcome="rate_limited", details={"reason": "rate_limit"})
                 return jsonify(error="Too many wrong attempts. Try again in 10 minutes."), 429
             # Count the attempt before checking it, so parallel guesses cannot slip past the limit.
             con.execute("INSERT INTO login_failures(bucket,at) VALUES(?,?)", (username, int(time.time())))
@@ -154,19 +187,28 @@ def create_reseller_blueprint(db, admin_required):
         matches = check_password_hash(row["password_hash"] if row else dummy_hash, password)
         if not row or not matches:
             time.sleep(0.35)
+            alog("reseller", "login", actor_type="reseller", actor_id=username, subject=username,
+                 outcome="denied", details={"reason": "bad_credentials"})
             return jsonify(error="Wrong username or password."), 401
         with tx() as con:
             con.execute("DELETE FROM login_failures WHERE bucket=?", (username,))
         if not row["active"]:
+            alog("reseller", "login", actor_type="reseller", actor_id=row["id"], subject=username,
+                 outcome="denied", details={"reason": "disabled"})
             return jsonify(error="This account is disabled. Contact your admin."), 403
         session.clear()
         session["reseller_id"] = row["id"]
         session["reseller_ver"] = row["session_ver"]
         session.permanent = True
+        alog("reseller", "login", actor_type="reseller", actor_id=row["id"], subject=username,
+             outcome="success", details={"credits": row["credits"]})
         return jsonify(ok=True)
 
     @bp.post("/api/reseller/logout")
     def logout():
+        rid = session.get("reseller_id")
+        if rid:
+            alog("reseller", "logout", actor_type="reseller", actor_id=rid, subject=rid, outcome="success")
         session.clear()
         return jsonify(ok=True)
 
@@ -222,7 +264,10 @@ def create_reseller_blueprint(db, admin_required):
                 except sqlite3.IntegrityError:
                     continue
                 made.append(key)
-            balance = log_credit(con, reseller_id, -cost, f"{count} x {days}-day {tier} key: {made[0]}")
+            balance = log_credit(con, reseller_id, -cost, f"{count} x {days}-day {tier} key generated")
+        alog("reseller", "keys_generated", actor_type="reseller", actor_id=reseller_id, subject=reseller_id,
+             outcome="success", details={"count": count, "days": days, "tier": tier, "unlimited": unlimited,
+                                        "cost": cost, "balance": balance, "firstRef": key_ref(made[0]) if made else ""})
         return jsonify(keys=made, cost=cost, credits=balance)
 
     @bp.patch("/api/reseller/keys/<key>")
@@ -254,6 +299,8 @@ def create_reseller_blueprint(db, admin_required):
                     return jsonify(error="Enter a device ID."), 400
                 data["deviceId"] = device
             con.execute("UPDATE licenses SET data=? WHERE key=?", (encrypt_json(data, f"license:{key}"), key))
+        alog("reseller", "key_edited", actor_type="reseller", actor_id=g.reseller["id"], subject=hide_key(key),
+             outcome="success", details={"keyRef": key_ref(key), "fields": sorted(p.keys())})
         return jsonify(ok=True)
 
     @bp.post("/api/reseller/password")
@@ -263,6 +310,8 @@ def create_reseller_blueprint(db, admin_required):
         new = str(p.get("new", ""))
         if not check_password_hash(g.reseller["password_hash"], str(p.get("current", ""))[:MAX_PASSWORD]):
             time.sleep(0.35)
+            alog("reseller", "password_changed", actor_type="reseller", actor_id=g.reseller["id"], subject=g.reseller["username"],
+                 outcome="denied", details={"reason": "wrong_current_password"})
             return jsonify(error="Current password is wrong."), 400
         if not MIN_PASSWORD <= len(new) <= MAX_PASSWORD:
             return jsonify(error=f"New password needs at least {MIN_PASSWORD} characters."), 400
@@ -271,6 +320,8 @@ def create_reseller_blueprint(db, admin_required):
             con.execute("UPDATE resellers SET password_hash=?, session_ver=? WHERE id=?",
                         (generate_password_hash(new), version, g.reseller["id"]))
         session["reseller_ver"] = version
+        alog("reseller", "password_changed", actor_type="reseller", actor_id=g.reseller["id"], subject=g.reseller["username"],
+             outcome="success", details={"sessionsRevoked": True})
         return jsonify(ok=True)
 
     # ---------- admin APIs ----------
@@ -309,17 +360,26 @@ def create_reseller_blueprint(db, admin_required):
                 if credits:
                     log_credit(con, reseller_id, credits, "Opening credits from admin")
         except sqlite3.IntegrityError:
+            alog("reseller", "admin_reseller_created", actor_type="admin", actor_id="admin", subject=username,
+                 outcome="denied", details={"reason": "username_taken"})
             return jsonify(error="That username is already taken."), 409
+        alog("reseller", "admin_reseller_created", actor_type="admin", actor_id="admin", subject=username,
+             outcome="success", details={"resellerId": reseller_id, "credits": credits,
+                                        "allowUnlimited": p.get("allowUnlimited") is True})
         return jsonify(ok=True, id=reseller_id)
 
     @bp.patch("/api/admin/resellers/<reseller_id>")
     @admin_required
     def admin_edit(reseller_id):
         p = _body()
+        changes = []
+        delta = None
+        username = ""
         with tx(write=True) as con:
             row = con.execute("SELECT * FROM resellers WHERE id=?", (reseller_id,)).fetchone()
             if not row:
                 return jsonify(error="Reseller not found."), 404
+            username = row["username"]
             if "addCredits" in p:
                 delta = _int(p["addCredits"], -MAX_CREDITS, MAX_CREDITS)
                 if not delta:
@@ -328,12 +388,15 @@ def create_reseller_blueprint(db, admin_required):
                     return jsonify(error=f"Balance is {row['credits']}. It cannot go below 0."), 400
                 con.execute("UPDATE resellers SET credits=credits+? WHERE id=?", (delta, reseller_id))
                 log_credit(con, reseller_id, delta, "Added by admin" if delta > 0 else "Removed by admin")
+                changes.append("credits")
             if "active" in p:
                 con.execute("UPDATE resellers SET active=?, session_ver=session_ver+1 WHERE id=?",
                             (int(p["active"] is True), reseller_id))
+                changes.append("active")
             if "allowUnlimited" in p:
                 con.execute("UPDATE resellers SET allow_unlimited=? WHERE id=?",
                             (int(p["allowUnlimited"] is True), reseller_id))
+                changes.append("allowUnlimited")
             if "password" in p:
                 password = str(p["password"])
                 if not MIN_PASSWORD <= len(password) <= MAX_PASSWORD:
@@ -341,20 +404,30 @@ def create_reseller_blueprint(db, admin_required):
                 con.execute("UPDATE resellers SET password_hash=?, session_ver=session_ver+1 WHERE id=?",
                             (generate_password_hash(password), reseller_id))
                 con.execute("DELETE FROM login_failures WHERE bucket=?", (row["username"],))
+                changes.append("password")
+        alog("reseller", "admin_reseller_updated", actor_type="admin", actor_id="admin", subject=username,
+             outcome="success", details={"resellerId": reseller_id, "changes": changes, "creditDelta": delta})
         return jsonify(ok=True)
 
     @bp.delete("/api/admin/resellers/<reseller_id>")
     @admin_required
     def admin_delete(reseller_id):
         disable_keys = request.args.get("disable_keys") == "1"
+        username = ""
+        disabled = 0
         with tx(write=True) as con:
-            if not con.execute("DELETE FROM resellers WHERE id=?", (reseller_id,)).rowcount:
+            row = con.execute("SELECT username FROM resellers WHERE id=?", (reseller_id,)).fetchone()
+            if not row or not con.execute("DELETE FROM resellers WHERE id=?", (reseller_id,)).rowcount:
                 return jsonify(error="Reseller not found."), 404
+            username = row["username"]
             con.execute("DELETE FROM reseller_ledger WHERE reseller_id=?", (reseller_id,))
             if disable_keys:
                 for key, data in keys_of(con, reseller_id).items():
                     data.update(active=False, adminLock=True)
                     con.execute("UPDATE licenses SET data=? WHERE key=?", (encrypt_json(data, f"license:{key}"), key))
+                    disabled += 1
+        alog("reseller", "admin_reseller_deleted", actor_type="admin", actor_id="admin", subject=username,
+             outcome="success", details={"resellerId": reseller_id, "disableKeys": disable_keys, "keysDisabled": disabled})
         return jsonify(ok=True)
 
     @bp.get("/api/admin/resellers/<reseller_id>/ledger")
@@ -385,6 +458,8 @@ def create_reseller_blueprint(db, admin_required):
             con.execute("INSERT INTO settings(name,data) VALUES('reseller_plans',?) "
                         "ON CONFLICT(name) DO UPDATE SET data=excluded.data",
                         (encrypt_json(value, "setting:reseller_plans"),))
+        alog("reseller", "plans_updated", actor_type="admin", actor_id="admin", subject="reseller_plans",
+             outcome="success", details={"planCount": len(value["plans"])})
         return jsonify(ok=True)
 
     return bp

@@ -6,7 +6,7 @@ This guide covers three things:
 2. deploying the same code to Railway,
 3. pointing the Android / AndLua+ app at the deployed server.
 
-The server code (`app.py`, `reseller.py`, `api_v1.py`, `secure_store.py`) is unchanged and works the same locally and on Railway.
+The server code (`app.py`, `reseller.py`, `api_v1.py`, `apex_auth.py`, `apex_proto.py`, `secure_store.py`) works the same locally and on Railway.
 
 ---
 
@@ -118,9 +118,10 @@ Click **Deploy** after adding the variables.
 
 Service → **Settings → Networking → Generate Domain**. Railway asks for the port your app listens on: use `8080` (the default value of Railway's injected `PORT`; you can confirm `PORT` in the Variables tab).
 
-After the deploy is green:
+After the deploy is green (current deployment: `https://apexserver404.up.railway.app`):
 
 - `https://YOUR-DOMAIN/health` should return `{"ok":true}`
+- `https://YOUR-DOMAIN/api/v1/health` should return the API health payload
 - `https://YOUR-DOMAIN/` is the admin panel
 - `https://YOUR-DOMAIN/reseller/login` is the reseller portal
 
@@ -146,15 +147,15 @@ Then add the volume, variables and domain from the Railway dashboard as describe
 3. Test the client endpoint from a terminal or phone:
 
    ```bash
-   curl -s https://YOUR-DOMAIN/api/public/verify-key \
+   curl -s https://apexserver404.up.railway.app/api/v1/public/verify-key \
      -H "Content-Type: application/json" \
-     -d '{"key":"NDX-XXXX-XXXX","deviceId":"test-device-01"}'
+     -d '{"key":"NDX-XXXX-XXXX","device_id":"test-device-01"}'
    ```
 
    Expected: `{"valid":true,"status":"active",...}`.
 
 4. **Resellers** — set key prices per plan (days / free / paid) and press **Save prices**, then create a reseller account. Send them the `/reseller/login` link and password.
-5. **Brand & overlay**, **UI & text**, **App update** — set your identity and text.
+5. **Brand & overlay**, **UI & text**, **Update & maintenance** — set your identity/text, push update prompts and toggle maintenance mode (connected apps receive both on their ~10s config poll).
 6. **Developer API** — create scoped API keys only if an external bot or website needs the REST API.
 7. **Files & live code** — upload `floating.lua` only after the matching APK is installed on devices.
 
@@ -167,10 +168,10 @@ This package contains the **server only**. The Android project is not inside thi
 1. Open the app's `config.lua` and set the API base URL to the Railway domain:
 
    ```lua
-   BASE_URL = "https://YOUR-DOMAIN"
+   server_url = "https://apexserver404.up.railway.app"
    ```
 
-   No trailing slash. The app calls `/api/public/config`, `/api/public/verify-key` and `/api/public/remote/*`.
+   No trailing slash. Encrypted APEX v2 builds use `/api/v1/public/handshake` and `/api/v1/public/gate`; REST clients use `/api/v1/health`, `/api/v1/public/verify-key`, `/api/v1/public/config` and the scoped `/api/v1/*` admin endpoints.
 
 2. Never put `ADMIN_KEY`, `FLASK_SECRET_KEY` or `DATA_ENCRYPTION_KEY` in the APK. The client only needs the public URL.
 3. Keep Android TLS certificate validation enabled — Railway serves HTTPS automatically.
@@ -200,3 +201,11 @@ This package contains the **server only**. The Android project is not inside thi
 | Railway shows the app as unhealthy | Health check path must be `/health`; the start command must bind `0.0.0.0:$PORT`. |
 | Reseller sees "Prices changed" | The admin changed plan prices while the reseller page was open; refresh and retry. |
 | Old keys cannot be read after moving servers | `DATA_ENCRYPTION_KEY` differs from the one used to create them. Restore the original key. |
+
+---
+
+## 7. APEX v2 encrypted auth endpoints
+
+New APK builds call `POST /api/v1/public/handshake` and `POST /api/v1/public/gate` in addition to the legacy endpoints. No new Railway variables are required if `apex_signing_key.json` is present in the repo (it is the server-only signing key matching the APK pin). Optionally set `APEX_SIGNING_KEY` to the same JSON to keep the key out of git.
+
+Handshakes, sessions, and the encrypted audit database are stored under the same `DATA_DIR` (by default `/data`), so all SQLite data survives restarts on the Railway volume. The existing panel database schema and data remain untouched. Keep the volume mounted at `/data` and `DATA_DIR=/data` unchanged.
