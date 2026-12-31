@@ -8,8 +8,13 @@ Implements the APEX v2 client protocol on top of the existing NDX PANEL database
 All request/response bodies on /gate are encrypted and authenticated with keys derived
 from the handshake; every operation is bound to a strictly increasing sequence number
 stored in SQLite (safe with multiple gunicorn workers). Critical feature logic (the
-built-in memory patch descriptors) lives only on the server and is released only to a
+built-in patch descriptors) lives only on the server and is released only to a
 session that presents a valid server-signed feature grant.
+
+Patches are now organised into dedicated sections by category:
+  - memory : AIM AWM, FAST SWITCH, FAST RELOAD (byte-pattern search/replace)
+  - location : WHITE / PINK LOCATION (pdcache hash swaps via locholo action)
+  - holo : WHITE HOLOGRAM / HOLOGRAM FFI (legacy pdcache hash references)
 """
 from __future__ import annotations
 
@@ -34,9 +39,10 @@ HANDSHAKE_TTL = 900
 HEARTBEAT_SEC = 20
 MAX_FRAME = 131072
 
-# Built-in live-memory patch descriptors. These used to ship inside switches.lua.
-# They are now only returned by /gate op=grant after token + heartbeat validation.
-BUILTIN_PATCHES = {
+# -------------------------------
+# Memory patches (search/replace hex pairs)
+# -------------------------------
+_MEMORY_PATCHES: dict[str, list[dict[str, str]]] = {
     "aim_awm": [
         {
             "search": "E1031FAA9385E197801F00B4087040F9F60300AA881C00B40B5140BD6821201EC01E0054",
@@ -64,6 +70,31 @@ BUILTIN_PATCHES = {
         },
     ],
 }
+
+# -------------------------------
+# Location patch descriptors (pdcache hash references)
+# These are not byte-pattern search/replace; the action = locholo swaps the
+# pdcache hash referenced by the switch.  The original hash is stored in
+# holoOld for roll-back / OFF restoration.
+# -------------------------------
+_LOCATION_HASHES: dict[str, str] = {
+    "white_location_ffmax": HOLO_OLD,          # "a556904173b3c9f4bbda0fc38d2e760a"
+    "pink_location_ffmax": PINK_OLD,          # "f00cef0f0b1ba2647be6f2e521768a72"
+    "white_location_ffi": HOLO_OLD,
+    "pink_location_ffi": PINK_OLD,
+}
+
+# -------------------------------
+# Hologram patch descriptors (legacy pdcache hash references)
+# The hologram action writes a fixed legacy hash; holoOld stores the original
+# for OFF‑restoration.  These are not search/replace in the same sense as memory
+# patches – they are single‑hash overrides.
+# -------------------------------
+_HOLO_HASHES: dict[str, str] = {
+    "holo": HOLO_OLD,          # "a556904173b3c9f4bbda0fc38d2e760a"
+    "holo_ffi": HOLO_OLD,
+}
+
 BUILTIN_PKG = {"ffmax": "com.dts.freefiremax", "ffi": "com.garena.game.ffi"}
 
 # APK signer certificate SHA-256 prefixes (first 16 bytes, hex) accepted by the
@@ -413,9 +444,18 @@ def create_apex_auth_blueprint(db, read_settings, all_switches, decrypt_json, en
                 if act == "on" and _paid_required(sw) and tier != "paid":
                     return {"ok": False, "error": "PAID KEY REQUIRED", "status": "paid_required", "serverTime": _now_ms()}
             payload = {"pkg": "", "patches": []}
-            if base in BUILTIN_PATCHES:
+            # Memory patches (search/replace hex pairs)
+            if base in _MEMORY_PATCHES:
                 pkg_key = "ffi" if feature.endswith("_ffi") else "ffmax"
-                payload = {"pkg": BUILTIN_PKG[pkg_key], "patches": BUILTIN_PATCHES[base]}
+                payload = {"pkg": BUILTIN_PKG[pkg_key], "patches": _MEMORY_PATCHES[base]}
+            # Location switches (locholo) – no byte‑pattern patches; payload empty
+            elif base in _LOCATION_HASHES:
+                payload = {"pkg": BUILTIN_PKG[pkg_key], "patches": []}
+            # Hologram switches (holo) – no byte‑pattern patches; payload empty
+            elif base in _HOLO_HASHES:
+                payload = {"pkg": BUILTIN_PKG[pkg_key], "patches": []}
+            else:
+                payload = {"pkg": "", "patches": []}
             grant, exp, jti = P.make_grant_token(
                 key, claims["sid"], hid_hex, claims["install"], feature, act, ttl=GRANT_TTL
             )
