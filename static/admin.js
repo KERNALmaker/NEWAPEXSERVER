@@ -63,8 +63,26 @@ async function reload(parts) {
   renderKeys(); renderResellers(); renderOverview(); syncCounts();
   if (parts === "plans") { plans = r.plans || []; renderPlans(); }
   if (parts === "switches") renderSwitches();
+  if (parts === "memory") renderMemorySwitches();
+  if (parts === "location") renderLocationSwitches();
+  if (parts === "holo") renderHoloSwitches();
   if (parts === "files") renderFiles();
   if (parts === "api") { const ak = await api("/api/admin/api-keys"); apiKeys = ak.apiKeys || []; renderApiKeys(); syncCounts(); }
+}
+function renderEverything() {
+  renderOverview();
+  renderKeys();
+  renderResellers();
+  renderPlans();
+  renderSwitches();
+  renderMemorySwitches();
+  renderLocationSwitches();
+  renderHoloSwitches();
+  fillSettings();
+  fillUi();
+  renderFiles();
+  renderApiKeys();
+  syncCounts();
 }
 function renderEverything() {
   renderOverview();
@@ -84,6 +102,10 @@ function syncCounts() {
   set("#navKeyCount", Object.keys(state.keys || {}).length);
   set("#navResCount", resellers.length);
   set("#navSwCount", Object.keys(state.switches || {}).length);
+  const sw = state.switches || {};
+  set("#navMemCount", Object.keys(sw).filter(id => String(sw[id].category || "").toLowerCase() === "memory").length);
+  set("#navLocCount", Object.keys(sw).filter(id => String(sw[id].category || "").toLowerCase() === "location").length);
+  set("#navHolCount", Object.keys(sw).filter(id => String(sw[id].category || "").toLowerCase() === "holo").length);
   set("#navFileCount", (state.files || []).length);
   set("#navApiCount", apiKeys.length);
 }
@@ -506,19 +528,65 @@ function renderSwitches() {
     if (!groups.has(cat)) groups.set(cat, []);
     groups.get(cat).push(id);
   });
-  const known = SWITCH_CATS.map(x => x[0]);
-  const keys = [...known.filter(k => groups.has(k)), ...[...groups.keys()].filter(k => !known.includes(k)).sort()];
-  $("#sList").innerHTML = keys.map(cat => {
-    const list = groups.get(cat).sort((a, b) =>
-      ((Number(sw[a]?.order) || 9999) - (Number(sw[b]?.order) || 9999))
-      || String(sw[a]?.label || a).localeCompare(String(sw[b]?.label || b))
-      || a.localeCompare(b));
-    const title = switchCatLabel(cat), desc = SWITCH_SECTION_DESC[cat] || "";
-    return `<div class="switch-section" data-section="${esc(cat || "general")}">
-      <div class="section-title"><div><h3>${esc(title)} <span class="count">${list.length}</span></h3>${desc ? `<p class="tiny faint" style="margin-top:3px">${esc(desc)}</p>` : ""}</div></div>
-      ${list.map(id => renderSwitchCard(id, sw[id] || {})).join("")}
-    </div>`;
-  }).join("");
+  // Only show "General" category switches in the main list;
+  // dedicated folders for Memory/Location/Hologram are rendered by their
+  // own nav-panels below, so filter them out here.
+  const generalIds = (ids || [])
+    .map(id => String(id))
+    .filter(id => {
+      const cat = String((sw[id] || {}).category || "").toLowerCase();
+      return cat !== "memory" && cat !== "location" && cat !== "holo";
+    });
+  const generalGroups = new Map();
+  generalIds.forEach(id => {
+    const cat = String((sw[id] || {}).category || "").toLowerCase();
+    if (!generalGroups.has(cat)) generalGroups.set(cat, []);
+    generalGroups.get(cat).push(id);
+  });
+  const generalKnown = SWITCH_CATS.map(x => x[0]);
+  const generalKeys = [...generalKnown.filter(k => generalGroups.has(k)),
+    ...[...generalGroups.keys()].filter(k => !generalKnown.includes(k)).sort()];
+  const memoryIds   = (ids || []).filter(id => String((sw[id] || {}).category || "").toLowerCase() === "memory");
+  const locationIds = (ids || []).filter(id => String((sw[id] || {}).category || "").toLowerCase() === "location");
+  const holoIds     = (ids || []).filter(id => String((sw[id] || {}).category || "").toLowerCase() === "holo");
+  $("#sList").innerHTML = `
+    <!-- General switches -->
+    ${generalKeys.length
+      ? `<div class="switch-section" data-section="general">
+          <div class="section-title"><div><h3>General <span class="count">${generalKeys.length}</span></h3></div></div>
+          ${generalKeys.map(cat =>
+            renderSwitchSection(cat, generalGroups.get(cat) || [])
+          ).join("")
+        </div>`
+      : ``}
+    <!-- Memory folder -->
+    ${memoryIds.length
+      ? `<div class="switch-section" data-section="memory">
+          <div class="section-title"><div><h3>Memory <span class="count">${memoryIds.length}</span></h3><p class="tiny faint" style="margin-top:3px">Built-in live memory patches · execution code: mempatch</p></div></div>
+          ${memoryIds.map(id => renderSwitchCard(id, sw[id] || {})).join("")}
+        </div>`
+      : ``}
+    <!-- Location folder -->
+    ${locationIds.length
+      ? `<div class="switch-section" data-section="location">
+          <div class="section-title"><div><h3>Location <span class="count">${locationIds.length}</span></h3><p class="tiny faint" style="margin-top:3px">Location pdcache hash switches · execution code: locholo</p></div></div>
+          ${locationIds.map(id => renderSwitchCard(id, sw[id] || {})).join("")}
+        </div>`
+      : ``}
+    <!-- Hologram folder -->
+    ${holoIds.length
+      ? `<div class="switch-section" data-section="holo">
+          <div class="section-title"><div><h3>Hologram <span class="count">${holoIds.length}</span></h3><p class="tiny faint" style="margin-top:3px">Legacy hologram hash switches · execution code: holo</p></div></div>
+          ${holoIds.map(id => renderSwitchCard(id, sw[id] || {})).join("")}
+        </div>`
+      : ``}
+  `;
+}
+function renderSwitchSection(cat, ids) {
+  return `<div class="switch-section" data-section="${esc(cat)}">
+    <div class="section-title"><div><h3>${esc(switchCatLabel(cat))} <span class="count">${ids.length}</span></h3></div></div>
+    ${ids.map(id => renderSwitchCard(id, sw[id] || {})).join("")}
+  </div>`;
 }
 $("#sAdd").onclick = () => ask({
   title: "Add a switch", icon: "sliders", action: "Add switch",
@@ -533,6 +601,67 @@ $("#sAdd").onclick = () => ask({
     toast("Switch added.");
   }
 });
+$("#sList").addEventListener("click", async e => {
+  const b = e.target.closest("button"); if (!b) return;
+  const block = b.closest("[data-id]"), id = block.dataset.id, url = "/api/switches/" + encodeURIComponent(id);
+  if (b.hasAttribute("data-remove")) return ask({
+    title: "Delete switch " + id + "?", icon: "trash", text: "The switch disappears from the app immediately.", action: "Delete switch", danger: true,
+    submit: async () => { await api(url, { method: "DELETE" }); delete state.switches[id]; await reload("switches"); toast("Switch deleted."); }
+  });
+  const obj = {};
+  block.querySelectorAll("[data-f]").forEach(el => obj[el.dataset.f] = el.type === "checkbox" ? el.checked : el.value.trim());
+  obj.requiredTier = obj.requiredTier === "paid" ? "paid" : "free";
+  obj.access = obj.requiredTier === "paid" ? "PAID ONLY" : "FREE + PAID";
+  busy(b, true, "Saving…");
+  try { await api(url, { method: "PATCH", body: obj }); toast("Switch saved"); await reload("switches"); openSwitch(id); }
+  catch (err) { toast(err.message, false); }
+  finally { busy(b, false); }
+});
+
+function renderMemorySwitches() {
+  const sw = state.switches || {};
+  const memoryIds = Object.keys(sw).filter(id => String((sw[id] || {}).category || "").toLowerCase() === "memory");
+  const memoryCount = memoryIds.length;
+  $("#navMemCount").textContent = memoryCount;
+  if (!memoryCount) {
+    $("#sList").innerHTML = `<div class="empty" style="padding:22px"><span class="empty-ico">${icon("database")}</span><b>No memory switches yet</b><br><span>Memory switches appear here once the server sends them.</span></div>`;
+    return;
+  }
+  $("#sList").innerHTML = `<div class="switch-section">
+    <div class="section-title"><div><h3>Memory <span class="count">${memoryCount}</span></h3><p class="tiny faint" style="margin-top:3px">Built-in live memory patches · execution code: mempatch</p></div></div>
+    ${memoryIds.map(id => renderSwitchCard(id, sw[id] || {})).join("")}
+  </div>`;
+}
+
+function renderLocationSwitches() {
+  const sw = state.switches || {};
+  const locationIds = Object.keys(sw).filter(id => String((sw[id] || {}).category || "").toLowerCase() === "location");
+  const locationCount = locationIds.length;
+  $("#navLocCount").textContent = locationCount;
+  if (!locationCount) {
+    $("#sList").innerHTML = `<div class="empty" style="padding:22px"><span class="empty-ico">${icon("map")}</span><b>No location switches yet</b><br><span>Location switches appear here once the server sends them.</span></div>`;
+    return;
+  }
+  $("#sList").innerHTML = `<div class="switch-section">
+    <div class="section-title"><div><h3>Location <span class="count">${locationCount}</span></h3><p class="tiny faint" style="margin-top:3px">Location pdcache hash switches · execution code: locholo</p></div></div>
+    ${locationIds.map(id => renderSwitchCard(id, sw[id] || {})).join("")}
+  </div>`;
+}
+
+function renderHoloSwitches() {
+  const sw = state.switches || {};
+  const holoIds = Object.keys(sw).filter(id => String((sw[id] || {}).category || "").toLowerCase() === "holo");
+  const holoCount = holoIds.length;
+  $("#navHolCount").textContent = holoCount;
+  if (!holoCount) {
+    $("#sList").innerHTML = `<div class="empty" style="padding:22px"><span class="empty-ico">${icon("globe")}</span><b>No hologram switches yet</b><br><span>Hologram switches appear here once the server sends them.</span></div>`;
+    return;
+  }
+  $("#sList").innerHTML = `<div class="switch-section">
+    <div class="section-title"><div><h3>Hologram <span class="count">${holoCount}</span></h3><p class="tiny faint" style="margin-top:3px">Legacy hologram hash switches · execution code: holo</p></div></div>
+    ${holoIds.map(id => renderSwitchCard(id, sw[id] || {})).join("")}
+  </div>`;
+}
 $("#sList").addEventListener("click", async e => {
   const b = e.target.closest("button"); if (!b) return;
   const block = b.closest("[data-id]"), id = block.dataset.id, url = "/api/switches/" + encodeURIComponent(id);
