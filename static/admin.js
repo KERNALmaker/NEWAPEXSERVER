@@ -1157,6 +1157,9 @@ function bootTabs() {
   document.addEventListener("ndx:tab", e => {
     if (e.detail.tab === "overview") renderOverview();
     if (e.detail.tab === "keys") renderKeys();
+    if (e.detail.tab === "memory") renderMemorySwitches();
+    if (e.detail.tab === "location") renderLocationSwitches();
+    if (e.detail.tab === "holo") renderHoloSwitches();
   });
 }
 bootTabs();
