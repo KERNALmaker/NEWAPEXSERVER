@@ -432,47 +432,93 @@ $("#pSave").onclick = async () => {
 
 /* --------------------------------------------------------------- switches */
 function switchTier(s) { return (String(s.requiredTier || "").toLowerCase() === "paid" || String(s.access || "").toLowerCase().includes("paid only")) ? "paid" : "free"; }
-const SWITCH_FIELDS = [["label", "Label", "HIGH DAMAGE", 1], ["url", "ON file URL", "https://…", 1], ["offUrl", "OFF file URL", "https://…", 1], ["offPath", "OFF destination path", "blank = same", 1], ["path", "Path", "/storage/emulated/0/…", 1], ["paidPath", "Paid-key path", "optional", 1], ["replaceName", "Replace name", "config.json", 2]];
+const SWITCH_CATS = [["memory", "Memory"], ["location", "Location"], ["holo", "Hologram"], ["", "General"]];
+const SWITCH_ACTIONS = [["", "File install (default)"], ["mempatch", "mempatch — live memory patch"], ["locholo", "locholo — pdcache location hash"], ["holo", "holo — pdcache hologram hash"]];
+const SWITCH_SECTION_DESC = {
+  memory: "Built-in live memory patches · execution code: mempatch",
+  location: "Location pdcache hash switches · execution code: locholo",
+  holo: "Legacy hologram hash switches · execution code: holo"
+};
+const SWITCH_FIELDS = [
+  ["label", "Label", "HIGH DAMAGE", 1], ["subtitle", "Subtitle", "Sniper Scope Lock", 1],
+  ["url", "ON file URL", "https://…", 1], ["offUrl", "OFF file URL", "https://…", 1],
+  ["offPath", "OFF destination path", "blank = same", 1], ["path", "Path", "/storage/emulated/0/…", 1],
+  ["paidPath", "Paid-key path", "optional", 1], ["replaceName", "Replace name", "config.json", 2],
+  ["pkg", "Game package", "com.dts.freefiremax", 1], ["holoOld", "Original hash (holoOld)", "legacy pdcache hash", 1]
+];
+function switchCatLabel(c) { return (SWITCH_CATS.find(x => x[0] === String(c || "").toLowerCase()) || [c, String(c || "General")])[1]; }
 function openSwitch(id) {
   const el = $$("#sList details").find(d => d.dataset.id === id);
   if (el) el.open = true;
 }
-function renderSwitches() {
-  const sw = state.switches || {}, ids = Object.keys(sw).sort();
-  $("#sCount").textContent = ids.length;
-  $("#sList").innerHTML = ids.map(id => {
-    const s = sw[id] || {};
-    return `<details class="acc" data-id="${esc(id)}">
-      <summary>
-        <svg class="i a-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>
-        <span class="a-title"><b>${esc(s.label || id)}</b><small>${esc(id)}</small></span>
-        <span class="a-badges">
-          <span class="chip ${switchTier(s) === "paid" ? "paid" : "free"}">${switchTier(s) === "paid" ? "Paid only" : "Free + paid"}</span>
-          <span class="chip ${s.enabled !== false ? "on" : "off"}">${s.enabled !== false ? "Visible" : "Hidden"}</span>
-        </span>
-      </summary>
-      <div class="acc-body">
-        <div class="form-grid">
-          <label class="switch span-2" style="margin-bottom:2px">
-            <input type="checkbox" data-f="enabled" ${s.enabled !== false ? "checked" : ""}>
-            <span class="track"></span>
-            <span class="sw-text"><b>Visible in the app</b><small>Hidden switches stay saved but do not appear to users.</small></span>
-          </label>
-          <div class="field"><label class="field-label">Access</label>
-            <select data-f="requiredTier"><option value="free" ${switchTier(s) !== "paid" ? "selected" : ""}>Free + paid keys</option><option value="paid" ${switchTier(s) === "paid" ? "selected" : ""}>Paid keys only</option></select>
-          </div>
-          <div class="field"><label class="field-label">App tab</label>
-            <select data-f="tab"><option value="FFMAX" ${(s.tab || "FFMAX") !== "FFI" ? "selected" : ""}>FFMAX</option><option value="FFI" ${s.tab === "FFI" ? "selected" : ""}>FFI</option></select>
-          </div>
-          ${SWITCH_FIELDS.map(([k, n, p, sp]) => `<div class="field ${sp === 2 ? "span-2" : ""}"><label class="field-label">${n}</label><input data-f="${k}" value="${esc(s[k] || "")}" placeholder="${esc(p)}" spellcheck="false"></div>`).join("")}
+function renderSwitchCard(id, s) {
+  const cat = String(s.category || "").toLowerCase(), act = String(s.action || "").toLowerCase();
+  const catOpts = SWITCH_CATS.some(x => x[0] === cat) ? SWITCH_CATS : [...SWITCH_CATS, [cat, cat]];
+  const actOpts = SWITCH_ACTIONS.some(x => x[0] === act) ? SWITCH_ACTIONS : [...SWITCH_ACTIONS, [act, act]];
+  return `<details class="acc" data-id="${esc(id)}">
+    <summary>
+      <svg class="i a-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>
+      <span class="a-title"><b>${esc(s.label || id)}</b><small>${esc(id)}</small></span>
+      <span class="a-badges">
+        <span class="chip mono">${esc(s.action || "file")}</span>
+        <span class="chip ${switchTier(s) === "paid" ? "paid" : "free"}">${switchTier(s) === "paid" ? "Paid only" : "Free + paid"}</span>
+        <span class="chip ${s.enabled !== false ? "on" : "off"}">${s.enabled !== false ? "Visible" : "Hidden"}</span>
+      </span>
+    </summary>
+    <div class="acc-body">
+      <div class="form-grid">
+        <label class="switch span-2" style="margin-bottom:2px">
+          <input type="checkbox" data-f="enabled" ${s.enabled !== false ? "checked" : ""}>
+          <span class="track"></span>
+          <span class="sw-text"><b>Visible in the app</b><small>Hidden switches stay saved but do not appear to users.</small></span>
+        </label>
+        <div class="field"><label class="field-label">Access</label>
+          <select data-f="requiredTier"><option value="free" ${switchTier(s) !== "paid" ? "selected" : ""}>Free + paid keys</option><option value="paid" ${switchTier(s) === "paid" ? "selected" : ""}>Paid keys only</option></select>
         </div>
-        <div class="btn-row">
-          <button class="btn primary" data-save>Save switch</button>
-          <button class="btn danger" data-remove>Delete</button>
+        <div class="field"><label class="field-label">App tab</label>
+          <select data-f="tab"><option value="FFMAX" ${(s.tab || "FFMAX") !== "FFI" ? "selected" : ""}>FFMAX</option><option value="FFI" ${s.tab === "FFI" ? "selected" : ""}>FFI</option></select>
         </div>
+        <div class="field"><label class="field-label">Section / category</label>
+          <select data-f="category">${catOpts.map(([v, n]) => `<option value="${esc(v)}" ${v === cat ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>
+        </div>
+        <div class="field"><label class="field-label">Execution code (action)</label>
+          <select data-f="action">${actOpts.map(([v, n]) => `<option value="${esc(v)}" ${v === act ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>
+        </div>
+        ${SWITCH_FIELDS.map(([k, n, p, sp]) => `<div class="field ${sp === 2 ? "span-2" : ""}"><label class="field-label">${n}</label><input data-f="${k}" value="${esc(s[k] || "")}" placeholder="${esc(p)}" spellcheck="false"></div>`).join("")}
       </div>
-    </details>`;
-  }).join("") || emptyBox("No switches yet", "Add a switch to make it available inside the app.", "sliders");
+      <div class="btn-row">
+        <button class="btn primary" data-save>Save switch</button>
+        <button class="btn danger" data-remove>Delete</button>
+      </div>
+    </div>
+  </details>`;
+}
+function renderSwitches() {
+  const sw = state.switches || {}, ids = Object.keys(sw);
+  $("#sCount").textContent = ids.length;
+  if (!ids.length) {
+    $("#sList").innerHTML = emptyBox("No switches yet", "Add a switch to make it available inside the app.", "sliders");
+    return;
+  }
+  const groups = new Map();
+  ids.forEach(id => {
+    const cat = String((sw[id] || {}).category || "").toLowerCase();
+    if (!groups.has(cat)) groups.set(cat, []);
+    groups.get(cat).push(id);
+  });
+  const known = SWITCH_CATS.map(x => x[0]);
+  const keys = [...known.filter(k => groups.has(k)), ...[...groups.keys()].filter(k => !known.includes(k)).sort()];
+  $("#sList").innerHTML = keys.map(cat => {
+    const list = groups.get(cat).sort((a, b) =>
+      ((Number(sw[a]?.order) || 9999) - (Number(sw[b]?.order) || 9999))
+      || String(sw[a]?.label || a).localeCompare(String(sw[b]?.label || b))
+      || a.localeCompare(b));
+    const title = switchCatLabel(cat), desc = SWITCH_SECTION_DESC[cat] || "";
+    return `<div class="switch-section" data-section="${esc(cat || "general")}">
+      <div class="section-title"><div><h3>${esc(title)} <span class="count">${list.length}</span></h3>${desc ? `<p class="tiny faint" style="margin-top:3px">${esc(desc)}</p>` : ""}</div></div>
+      ${list.map(id => renderSwitchCard(id, sw[id] || {})).join("")}
+    </div>`;
+  }).join("");
 }
 $("#sAdd").onclick = () => ask({
   title: "Add a switch", icon: "sliders", action: "Add switch",
@@ -481,7 +527,7 @@ $("#sAdd").onclick = () => ask({
     const id = v.id.replace(/[^A-Za-z0-9_-]/g, "");
     if (!id) throw new Error("Enter an ID using letters or numbers.");
     if (state.switches[id]) throw new Error("A switch with this ID already exists.");
-    await api("/api/switches/" + encodeURIComponent(id), { method: "PUT", body: { label: "NEW SWITCH", url: "", offUrl: "", offPath: "", path: "", paidPath: "", requiredTier: "free", tab: "FFMAX", enabled: true } });
+    await api("/api/switches/" + encodeURIComponent(id), { method: "PUT", body: { label: "NEW SWITCH", subtitle: "", url: "", offUrl: "", offPath: "", path: "", paidPath: "", requiredTier: "free", tab: "FFMAX", category: "", action: "", enabled: true } });
     await reload("switches");
     openSwitch(id);
     toast("Switch added.");

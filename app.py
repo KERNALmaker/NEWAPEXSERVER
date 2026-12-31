@@ -11,6 +11,7 @@ from reseller import create_reseller_blueprint
 from api_v1 import create_api_v1_blueprint
 from apex_auth import create_apex_auth_blueprint
 from apex_settings import update_section, maintenance_section
+from apex_switches import seeded_switches
 
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = Path(os.environ.get("DATA_DIR", str(BASE_DIR / "data"))).resolve()
@@ -80,10 +81,21 @@ def init_db():
           "brand": {"name": "", "logo": "", "pin": False},
           "overlay": {"enabled": True, "text": "APEX V2", "color": "#35d8ff", "size": 12, "top": 2, "bold": True},
           "ui": {"texts": {}, "style": {}, "extras": [], "updatedAt": ""},
-          "remote": {}
+          "remote": {},
+          "control": {
+            "memory_FFMAX": True,
+            "memory_FFI": True,
+            "location_FFMAX": True,
+            "location_FFI": True,
+          }
         }
         for name, value in defaults.items():
             con.execute("INSERT OR IGNORE INTO settings(name,data) VALUES(?,?)", (name, encrypt_json(value, f"setting:{name}")))
+        # Pre-populate the built-in switch catalogue (Memory / Location / Hologram).
+        # INSERT OR IGNORE keeps every existing row and every admin edit untouched.
+        for switch_id, switch_data in seeded_switches().items():
+            con.execute("INSERT OR IGNORE INTO switches(id,data) VALUES(?,?)",
+                        (switch_id, encrypt_json(switch_data, f"switch:{switch_id}")))
 
 init_db()
 

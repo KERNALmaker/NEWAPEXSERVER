@@ -740,6 +740,9 @@ body.theme-reseller .person .avatar{color:#b9fff3;background:linear-gradient(145
 .plan-head span:first-child{text-align:left}
 
 /* --------------------------------------------------------------- switches */
+.switch-section + .switch-section{margin-top:22px}
+.switch-section .section-title{margin-top:0}
+.switch-section .section-title > div{min-width:0}
 .acc{border:1px solid var(--line);border-radius:14px;background:rgba(255,255,255,.02);margin-bottom:10px;overflow:hidden;transition:border-color .18s}
 .acc[open]{border-color:rgba(255,255,255,.14);background:linear-gradient(180deg,rgba(22,26,39,.55),rgba(12,14,22,.7))}
 .acc > summary{
