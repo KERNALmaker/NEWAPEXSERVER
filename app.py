@@ -78,7 +78,7 @@ def init_db():
           "global": {"destPath": ""},
           "update": {"enabled": False, "versionCode": 2, "versionName": "", "title": "UPDATE AVAILABLE", "message": "", "buttonText": "UPDATE NOW", "url": "", "force": False},
           "brand": {"name": "", "logo": "", "pin": False},
-          "overlay": {"enabled": True, "text": "APEX MODS", "color": "#35d8ff", "size": 12, "top": 2, "bold": True},
+          "overlay": {"enabled": True, "text": "APEX V2", "color": "#35d8ff", "size": 12, "top": 2, "bold": True},
           "ui": {"texts": {}, "style": {}, "extras": [], "updatedAt": ""},
           "remote": {}
         }
@@ -376,7 +376,7 @@ def upload_remote_main():
     try: text = raw.decode("utf-8-sig")
     except UnicodeDecodeError: return jsonify(error="main.lua must be UTF-8 text."), 400
     if not re.search(r"\b(require|import)\b", text) or "activity" not in text:
-        return jsonify(error="This does not look like the APEX MODS main.lua source."), 400
+        return jsonify(error="This does not look like the APEX V2 main.lua source."), 400
     raw = text.encode("utf-8")
     sha = hashlib.sha256(raw).hexdigest()
     tmp = REMOTE_DIR / f"main.{uuid.uuid4().hex}.tmp"
@@ -460,42 +460,6 @@ def public_remote_floating():
     resp = Response(plain, mimetype="text/plain")
     resp.headers["Cache-Control"] = "no-store"
     return resp
-
-# Public client API: this is the replacement for Firebase reads in the Android/Lua app.
-@app.post("/api/public/verify-key")
-def public_verify_key():
-    p=request.get_json(silent=True) or {}
-    key=str(p.get("key","")).strip().upper()
-    device="".join(c for c in str(p.get("device_id","")).lower() if c.isalnum() or c in "_-")
-    with db() as con:
-        con.execute("BEGIN IMMEDIATE")
-        row=con.execute("SELECT data FROM licenses WHERE key=?",(key,)).fetchone()
-        if not row:return jsonify(valid=False,status="not_found",message="Invalid key."),404
-        d=decrypt_json(row["data"], f"license:{key}"); now=int(time.time()*1000)
-        if not d.get("active",False):return jsonify(valid=False,status="disabled",message="Key disabled.")
-        if d.get("expiresAt") and now>=int(d["expiresAt"]):return jsonify(valid=False,status="expired",message="Key expired.")
-        if d.get("unlimited") is False:
-            allowed=[x.strip().lower() for x in str(d.get("deviceId","")).split(",") if x.strip()]
-            if not device:return jsonify(valid=False,status="device_mismatch",message="Device ID required.")
-            if not allowed:
-                # A reset key is claimed by the first device that verifies it.
-                d["deviceId"] = device
-                con.execute("UPDATE licenses SET data=? WHERE key=?",(encrypt_json(d, f"license:{key}"),key))
-            elif device not in allowed:
-                return jsonify(valid=False,status="device_mismatch",message="Device not authorized.")
-        return jsonify(valid=True,status="active",tier=d.get("tier","free"),expiresAt=d.get("expiresAt",0),
-                       unlimited=d.get("unlimited",True),note=d.get("note",""))
-
-@app.get("/api/public/config")
-def public_config():
-    with db() as con:
-        settings=read_settings(con); switches=all_switches(con)
-    return jsonify({"FIXA_CONFIG":{"global":settings.get("global",{}),"switches":switches,
-                                   "update":update_section(settings.get("update")),
-                                   "maintenance":maintenance_section(settings.get("maintenance")),
-                                   "brand":settings.get("brand",{}),
-                                   "overlay":settings.get("overlay",{}),"ui":settings.get("ui",{}),
-                                   "remote":settings.get("remote",{})}})
 
 @app.get("/health")
 def health():return jsonify(ok=True)

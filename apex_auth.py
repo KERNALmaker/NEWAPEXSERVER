@@ -66,6 +66,22 @@ BUILTIN_PATCHES = {
 }
 BUILTIN_PKG = {"ffmax": "com.dts.freefiremax", "ffi": "com.garena.game.ffi"}
 
+# APK signer certificate SHA-256 prefixes (first 16 bytes, hex) accepted by the
+# encrypted client protocol. Any tampered/re-signed build is rejected server-side.
+DEFAULT_ALLOWED_CERTS = {
+    "a40da80a59d170caa950cf15c18c454d",  # APEX V2 release/testkey signing cert
+    "5d6a7ad652116fcebc08735cf54f617b",  # original APEX V2 cert (upgrade compatibility)
+}
+
+
+def _allowed_certs():
+    allowed = set(DEFAULT_ALLOWED_CERTS)
+    for item in str(os.environ.get("APEX_ALLOWED_CERTS", "")).split(","):
+        value = item.strip().lower()
+        if len(value) == 32 and all(ch in "0123456789abcdef" for ch in value):
+            allowed.add(value)
+    return allowed
+
 
 def _now_s() -> int:
     return int(time.time())
@@ -181,6 +197,8 @@ def create_apex_auth_blueprint(db, read_settings, all_switches, decrypt_json, en
         claims, payload, sig = parsed
         if claims["type"] != expected_type:
             return None
+        if claims["field"].hex() not in _allowed_certs():
+            return None
         try:
             if not P.ecdsa_verify(pub_xy, payload, sig):
                 return None
@@ -251,6 +269,9 @@ def create_apex_auth_blueprint(db, read_settings, all_switches, decrypt_json, en
         if len(install) != 32 or len(cert) != 32:
             base_resp["message"] = "Device binding is required."
             return base_resp
+        if cert not in _allowed_certs():
+            base_resp.update(status="integrity", message="Unsupported app signature.")
+            return base_resp
         row = con.execute("SELECT data FROM licenses WHERE key=?", (key_str,)).fetchone()
         if not row:
             base_resp.update(status="not_found", message="Invalid key.")
@@ -316,7 +337,7 @@ def create_apex_auth_blueprint(db, read_settings, all_switches, decrypt_json, en
                 "ui": settings.get("ui", {}),
                 "remote": settings.get("remote", {}),
             }
-            return {"ok": True, "FIXA_CONFIG": cfg, "serverTime": _now_ms()}
+            return {"ok": True, "APEX_CONFIG": cfg, "serverTime": _now_ms()}
 
         if action == "logo":
             settings = read_settings(con)

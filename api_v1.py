@@ -215,7 +215,7 @@ def create_api_v1_blueprint(db, admin_required, clean_ui_fn, audit=None):
     # -------------------- Public v1 Endpoints --------------------
     @bp.get("/api/v1/health")
     def v1_health():
-        return jsonify(ok=True, service="APEX MODS", version="1.0", timestamp=_now())
+        return jsonify(ok=True, service="APEX V2", version="1.0", timestamp=_now())
 
     @bp.get("/api/v1/openapi.json")
     def v1_openapi():
@@ -224,9 +224,9 @@ def create_api_v1_blueprint(db, admin_required, clean_ui_fn, audit=None):
         spec = {
             "openapi": "3.0.3",
             "info": {
-                "title": "APEX MODS API",
+                "title": "APEX V2 API",
                 "version": "1.0.0",
-                "description": "REST API for APEX PANEL license key management, switches, resellers, and remote app configuration.",
+                "description": "REST API for APEX V2 license key management, switches, resellers, and remote app configuration.",
             },
             "servers": [{"url": base_url}],
             "components": {

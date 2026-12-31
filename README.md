@@ -59,6 +59,12 @@ Copy the output into Railway Variables as `DATA_ENCRYPTION_KEY`. Store a backup 
 python -c "import secrets; print(secrets.token_urlsafe(48))"
 ```
 
+## 1.1 APEX V2 client protections
+
+- The encrypted client protocol pins the APK signer certificate SHA-256 prefixes. Accepts the current APEX V2 signer (`a40da80a...`) and the original release signer (`5d6a7ad6...`) for upgrade compatibility; re-signed/tampered builds are rejected with `status=integrity`. Extra trusted prefixes (32 hex chars each) can be supplied through the optional Railway variable `APEX_ALLOWED_CERTS` (comma-separated).
+- The Android client runs a startup + 15-second runtime integrity guard (signer pin, debuggable/tracer check, hook framework scan, native session/risk check) and closes the app on tampering.
+- Legacy V1 public endpoints (`/api/public/verify-key`, `/api/public/config`) and the legacy `FIXA_CONFIG` config key were removed; use the `/api/v1/public/*` encrypted protocol.
+
 ## 2. What is encrypted
 
 - License records, switch settings, app settings, branding/update/maintenance configuration: AES-256-GCM before SQLite storage.
