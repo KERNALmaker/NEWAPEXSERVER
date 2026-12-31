@@ -18,6 +18,8 @@ Patches are now organised into dedicated sections by category:
 """
 from __future__ import annotations
 
+from apex_switches import HOLO_OLD, PINK_OLD
+
 import hashlib
 import json
 import os
