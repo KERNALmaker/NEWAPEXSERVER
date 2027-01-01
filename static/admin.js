@@ -84,18 +84,7 @@ function renderEverything() {
   renderApiKeys();
   syncCounts();
 }
-function renderEverything() {
-  renderOverview();
-  renderKeys();
-  renderResellers();
-  renderPlans();
-  renderSwitches();
-  fillSettings();
-  fillUi();
-  renderFiles();
-  renderApiKeys();
-  syncCounts();
-}
+
 
 function syncCounts() {
   const set = (id, n) => { const el = $(id); if (el) el.textContent = n; };
