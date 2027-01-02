@@ -15,6 +15,7 @@ from flask import Blueprint, g, jsonify, render_template, request, session
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from secure_store import decrypt_json, encrypt_json
+import apex_v2_store as v2store
 
 KEY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 USERNAME_RE = re.compile(r"^[a-z0-9_.-]{3,24}$")
@@ -287,18 +288,21 @@ def create_reseller_blueprint(db, admin_required, audit=None):
                 data["active"] = p["active"] is True
             if "note" in p:
                 data["note"] = str(p["note"])[:120]
-            if p.get("resetDevice") is True:
-                if data.get("unlimited") is not False:
-                    return jsonify(error="This key is not device-locked."), 400
+            lid = str(data.get("lid") or "")
+            before_active = data.get("active")
+            device_reset = p.get("resetDevice") is True
+            if device_reset:
                 data["deviceId"] = ""  # Next successful verification binds the new device.
             if "deviceId" in p:
-                if data.get("unlimited") is not False:
-                    return jsonify(error="This key already works on any device."), 400
                 device = _clean_device(p["deviceId"])
-                if not device:
-                    return jsonify(error="Enter a device ID."), 400
-                data["deviceId"] = device
+                if device:
+                    data["deviceId"] = device
             con.execute("UPDATE licenses SET data=? WHERE key=?", (encrypt_json(data, f"license:{key}"), key))
+            if lid:
+                if device_reset:
+                    v2store.revoke_devices(con, lid)
+                elif p.get("active") is not None and before_active != data.get("active"):
+                    v2store.bump_token_version(con, lid)
         alog("reseller", "key_edited", actor_type="reseller", actor_id=g.reseller["id"], subject=hide_key(key),
              outcome="success", details={"keyRef": key_ref(key), "fields": sorted(p.keys())})
         return jsonify(ok=True)

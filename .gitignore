@@ -11,6 +11,8 @@ data/
 *.sqlite3
 
 # Local secrets
+apex_signing_key.json
+.apex_signing_key*
 .env
 .env.*
 !.env.example

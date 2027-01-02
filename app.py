@@ -10,6 +10,8 @@ from apex_audit import create_audit_log
 from reseller import create_reseller_blueprint
 from api_v1 import create_api_v1_blueprint
 from apex_auth import create_apex_auth_blueprint
+from apex_v2_api import create_apex_v2_blueprint
+import apex_v2_store
 from apex_settings import update_section, maintenance_section
 from apex_switches import seeded_switches
 
@@ -96,6 +98,7 @@ def init_db():
         for switch_id, switch_data in seeded_switches().items():
             con.execute("INSERT OR IGNORE INTO switches(id,data) VALUES(?,?)",
                         (switch_id, encrypt_json(switch_data, f"switch:{switch_id}")))
+        apex_v2_store.init_schema(con)
 
 init_db()
 
@@ -155,6 +158,7 @@ def save_setting(name, data):
 app.register_blueprint(create_reseller_blueprint(db, admin_required, AUDIT))
 app.register_blueprint(create_api_v1_blueprint(db, admin_required, lambda d: clean_ui(d), AUDIT))
 app.register_blueprint(create_apex_auth_blueprint(db, read_settings, all_switches, decrypt_json, encrypt_json, auth_db=auth_db, audit=AUDIT))
+app.register_blueprint(create_apex_v2_blueprint(db, read_settings, all_switches, decrypt_json, encrypt_json, audit=AUDIT))
 
 def startup_db_guard():
     for path in (DB_PATH, AUTH_DB_PATH, AUDIT_DB_PATH):
@@ -239,25 +243,38 @@ def edit_key(key):
         row=con.execute("SELECT data FROM licenses WHERE key=?",(key.upper(),)).fetchone()
         if not row:return jsonify(error="Key not found."),404
         d=decrypt_json(row["data"], f"license:{key.upper()}"); p=request.get_json(silent=True) or {}
+        before={k:d.get(k) for k in ("active","tier","expiresAt","deviceId")}
+        lid=str(d.get("lid") or "")
         for field in ("active","tier","note","deviceId","unlimited"):
             if field in p: d[field]=p[field]
         if "days" in p:
             days=max(0,float(p["days"])); d["expiresAt"]=int(time.time()*1000+days*86400000) if days>0 else 0
         if "expiresAt" in p: d["expiresAt"]=int(p["expiresAt"] or 0)
-        if p.get("resetDevice") is True:
-            if d.get("unlimited") is not False:
-                return jsonify(error="This key is not device-locked."),400
+        device_reset = p.get("resetDevice") is True or ("deviceId" in p and p.get("deviceId") != before.get("deviceId"))
+        if device_reset:
             d["deviceId"] = ""  # Next successful verification binds the new device.
         # A reseller must not be able to re-enable a key the admin switched off.
         if "active" in p and d.get("resellerId"):d["adminLock"]=not p["active"]
         if d.get("tier") not in ("free","paid"):d["tier"]="free"
         con.execute("UPDATE licenses SET data=? WHERE key=?",(encrypt_json(d, f"license:{key.upper()}"),key.upper()))
+        if lid:
+            if device_reset:
+                apex_v2_store.revoke_devices(con, lid)
+            elif any(before.get(k)!=d.get(k) for k in ("active","tier","expiresAt")):
+                apex_v2_store.bump_token_version(con, lid)
     return jsonify(ok=True)
 
 @app.delete("/api/keys/<key>")
 @admin_required
 def delete_key(key):
-    with db() as con: con.execute("DELETE FROM licenses WHERE key=?",(key.upper(),))
+    with db() as con:
+        row=con.execute("SELECT data FROM licenses WHERE key=?",(key.upper(),)).fetchone()
+        lid=""
+        if row:
+            try: lid=str(decrypt_json(row["data"], f"license:{key.upper()}").get("lid") or "")
+            except Exception: lid=""
+        con.execute("DELETE FROM licenses WHERE key=?",(key.upper(),))
+        if lid: apex_v2_store.delete_license_state(con, lid)
     return jsonify(ok=True)
 
 @app.put("/api/switches/<switch_id>")
@@ -414,6 +431,8 @@ def delete_remote_main():
 
 @app.get("/api/public/remote/main")
 def public_remote_main():
+    if os.environ.get("APEX_ENABLE_UNSIGNED_REMOTE", "0").strip() != "1":
+        return jsonify(ok=False, error="unsigned_remote_disabled"), 410
     if not remote_meta().get("main") or not REMOTE_MAIN.exists(): abort(404)
     try: plain = decrypt_file(REMOTE_MAIN.read_bytes(), "remote:main")
     except Exception: abort(500)
@@ -465,6 +484,8 @@ def delete_remote_floating():
 
 @app.get("/api/public/remote/floating")
 def public_remote_floating():
+    if os.environ.get("APEX_ENABLE_UNSIGNED_REMOTE", "0").strip() != "1":
+        return jsonify(ok=False, error="unsigned_remote_disabled"), 410
     # Public like the rest of /api/public: the same code is delivered to every device anyway.
     if not remote_meta().get("floating") or not REMOTE_FLOATING.exists(): abort(404)
     try: plain = decrypt_file(REMOTE_FLOATING.read_bytes(), "remote:floating")

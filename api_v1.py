@@ -10,6 +10,7 @@ from functools import wraps
 from flask import Blueprint, g, jsonify, request
 
 from secure_store import decrypt_json, encrypt_json
+import apex_v2_store as v2store
 from apex_settings import update_section, maintenance_section
 
 KEY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
@@ -308,74 +309,6 @@ def create_api_v1_blueprint(db, admin_required, clean_ui_fn, audit=None):
         }
         return jsonify(spec)
 
-    @bp.post("/api/v1/public/verify-key")
-    def v1_public_verify_key():
-        p = request.get_json(silent=True) or {}
-        key = str(p.get("key", "")).strip().upper()
-        device = "".join(c for c in str(p.get("device_id", "")).lower() if c.isalnum() or c in "_-")
-
-        def botlog(status, message=""):
-            alog("bot", "verify_key", actor_type="client", subject=mask_key(key), outcome="success" if status == "active" else "denied",
-                 details={"status": status, "message": message, "keyRef": secret_ref(key, 12),
-                          "deviceRef": secret_ref(device, 12) if device else ""})
-
-        if not key:
-            botlog("invalid_request", "Key is required.")
-            return jsonify(valid=False, status="invalid_request", message="Key is required."), 400
-        with db() as con:
-            con.execute("BEGIN IMMEDIATE")
-            row = con.execute("SELECT data FROM licenses WHERE key=?", (key,)).fetchone()
-            if not row:
-                botlog("not_found", "Invalid key.")
-                return jsonify(valid=False, status="not_found", message="Invalid key."), 404
-            d = decrypt_json(row["data"], f"license:{key}")
-            now = _now()
-            if not d.get("active", False):
-                botlog("disabled", "Key disabled.")
-                return jsonify(valid=False, status="disabled", message="Key disabled.")
-            if d.get("expiresAt") and now >= int(d["expiresAt"]):
-                botlog("expired", "Key expired.")
-                return jsonify(valid=False, status="expired", message="Key expired.")
-            if d.get("unlimited") is False:
-                allowed = [x.strip().lower() for x in str(d.get("deviceId", "")).split(",") if x.strip()]
-                if not device:
-                    botlog("device_mismatch", "Device ID required.")
-                    return jsonify(valid=False, status="device_mismatch", message="Device ID required.")
-                if not allowed:
-                    d["deviceId"] = device
-                    con.execute("UPDATE licenses SET data=? WHERE key=?", (encrypt_json(d, f"license:{key}"), key))
-                elif device not in allowed:
-                    botlog("device_mismatch", "Device not authorized.")
-                    return jsonify(valid=False, status="device_mismatch", message="Device not authorized.")
-            botlog("active")
-            return jsonify(
-                valid=True,
-                status="active",
-                tier=d.get("tier", "free"),
-                expiresAt=d.get("expiresAt", 0),
-                unlimited=d.get("unlimited", True),
-                note=d.get("note", ""),
-            )
-
-    @bp.get("/api/v1/public/config")
-    def v1_public_config():
-        with db() as con:
-            settings = {r["name"]: decrypt_json(r["data"], f"setting:{r['name']}") for r in con.execute("SELECT name,data FROM settings")}
-            switches = {r["id"]: decrypt_json(r["data"], f"switch:{r['id']}") for r in con.execute("SELECT id,data FROM switches")}
-        return jsonify({
-            "ok": True,
-            "NDX_CONFIG": {
-                "global": settings.get("global", {}),
-                "switches": switches,
-                "update": update_section(settings.get("update")),
-                "maintenance": maintenance_section(settings.get("maintenance")),
-                "brand": settings.get("brand", {}),
-                "overlay": settings.get("overlay", {}),
-                "ui": settings.get("ui", {}),
-                "remote": settings.get("remote", {}),
-            },
-        })
-
     # -------------------- Protected v1 Endpoints --------------------
     @bp.get("/api/v1/stats")
     @require_api_key("keys:read")
@@ -513,6 +446,8 @@ def create_api_v1_blueprint(db, admin_required, clean_ui_fn, audit=None):
             if not row:
                 return jsonify(ok=False, error="Key not found."), 404
             d = decrypt_json(row["data"], f"license:{norm}")
+            before = {k: d.get(k) for k in ("active", "tier", "expiresAt", "deviceId")}
+            lid = str(d.get("lid") or "")
             for field in ("active", "tier", "note", "deviceId", "unlimited"):
                 if field in p:
                     d[field] = p[field]
@@ -521,15 +456,19 @@ def create_api_v1_blueprint(db, admin_required, clean_ui_fn, audit=None):
                 d["expiresAt"] = int(_now() + days * 86400000) if days > 0 else 0
             if "expiresAt" in p:
                 d["expiresAt"] = int(p["expiresAt"] or 0)
-            if p.get("resetDevice") is True:
-                if d.get("unlimited") is not False:
-                    return jsonify(ok=False, error="This key is not device-locked."), 400
+            device_reset = p.get("resetDevice") is True or ("deviceId" in p and p.get("deviceId") != before.get("deviceId"))
+            if device_reset:
                 d["deviceId"] = ""
             if "active" in p and d.get("resellerId"):
                 d["adminLock"] = not p["active"]
             if d.get("tier") not in ("free", "paid"):
                 d["tier"] = "free"
             con.execute("UPDATE licenses SET data=? WHERE key=?", (encrypt_json(d, f"license:{norm}"), norm))
+            if lid:
+                if device_reset:
+                    v2store.revoke_devices(con, lid)
+                elif any(before.get(k) != d.get(k) for k in ("active", "tier", "expiresAt")):
+                    v2store.bump_token_version(con, lid)
         alog("api_key", "license_updated", actor_type="api_key", actor_id=g.api_key["id"], subject=g.api_key["name"],
              outcome="success", details={"keyRef": secret_ref(norm), "fields": sorted(p.keys())})
         return jsonify(ok=True, key=norm, data=d)
@@ -544,13 +483,13 @@ def create_api_v1_blueprint(db, admin_required, clean_ui_fn, audit=None):
             if not row:
                 return jsonify(ok=False, error="Key not found."), 404
             d = decrypt_json(row["data"], f"license:{norm}")
-            if d.get("unlimited") is not False:
-                return jsonify(ok=False, error="This key is not device-locked."), 400
+            lid = str(d.get("lid") or "")
             d["deviceId"] = ""
             con.execute("UPDATE licenses SET data=? WHERE key=?", (encrypt_json(d, f"license:{norm}"), norm))
+            token_version = v2store.revoke_devices(con, lid) if lid else 2
         alog("api_key", "device_reset", actor_type="api_key", actor_id=g.api_key["id"], subject=g.api_key["name"],
              outcome="success", details={"keyRef": secret_ref(norm)})
-        return jsonify(ok=True, key=norm, message="Device binding reset.")
+        return jsonify(ok=True, key=norm, tokenVersion=token_version, message="Device binding reset.")
 
     @bp.delete("/api/v1/keys/<key>")
     @require_api_key("keys:write")
